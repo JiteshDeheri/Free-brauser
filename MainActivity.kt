@@ -1,268 +1,719 @@
-package com.example.geckobrowser // अपना पैकेज नाम यहाँ डालें
 
-import android.app.AlertDialog
-import android.app.DownloadManager
-import android.content.Context
-import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.net.Uri
-import android.os.Bundle
-import android.os.Environment
-import android.text.InputType
-import android.text.TextUtils
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
-import org.mozilla.geckoview.ContentBlocking
-import org.mozilla.geckoview.GeckoResult
-import org.mozilla.geckoview.GeckoRuntime
-import org.mozilla.geckoview.GeckoRuntimeSettings
-import org.mozilla.geckoview.GeckoSession
-import org.mozilla.geckoview.GeckoSessionSettings
-import org.mozilla.geckoview.GeckoView
+name: Build Aurora Browser
 
-/**
- * INSTA-GECKO PRO BROWSER (100% Pure Mozilla Gecko Engine - Single File)
- * Features: Multi-Tabs, Incognito Mode, Bookmarks, History, Downloads, Desktop Mode, Insta Gradient UI
- */
-class MainActivity : AppCompatActivity() {
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
 
-    // ब्राउज़र टैब डेटा मॉडल
-    data class BrowserTab(
-        val id: Long = System.currentTimeMillis(),
-        val session: GeckoSession,
-        var title: String = "New Tab",
-        var url: String = "https://google.com",
-        var isPrivate: Boolean = false,
-        var canGoBack: Boolean = false,
-        var canGoForward: Boolean = false
-    )
+permissions:
+  contents: read
 
-    private lateinit var geckoView: GeckoView
-    private lateinit var topHeaderLayout: LinearLayout
-    private lateinit var urlInput: EditText
-    private lateinit var progressBar: ProgressBar
-    private lateinit var tabCountBadge: TextView
-    private lateinit var btnBack: TextView
-    private lateinit var btnForward: TextView
-    private lateinit var btnBookmark: TextView
-    private lateinit var btnReload: TextView
-    private lateinit var btnMenu: TextView
-    private lateinit var btnHome: TextView
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
-    private val tabsList = mutableListOf<BrowserTab>()
-    private var activeTabIndex = -1
-    private var isDesktopMode = false
-    private var isPageLoading = false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    // मेमोरी में Bookmarks और History
-    private val bookmarks = mutableListOf(
-        Pair("Google", "https://google.com"),
-        Pair("YouTube", "https://youtube.com"),
-        Pair("Instagram", "https://instagram.com"),
-        Pair("GitHub", "https://github.com"),
-        Pair("Wikipedia", "https://wikipedia.org")
-    )
-    private val browsingHistory = mutableListOf<Pair<String, String>>()
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-    companion object {
-        @Volatile
-        private var geckoRuntime: GeckoRuntime? = null
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
 
-        fun getRuntime(context: Context): GeckoRuntime {
-            return geckoRuntime ?: synchronized(this) {
-                geckoRuntime ?: createRuntime(context).also { geckoRuntime = it }
-            }
-        }
+      - name: Generate Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/aurora/browser
 
-        private fun createRuntime(context: Context): GeckoRuntime {
-            val contentBlocking = ContentBlocking.Settings.Builder()
-                .antiTracking(ContentBlocking.AntiTracking.STRICT)
-                .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
-                .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
-                .build()
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven("https://maven.mozilla.org/maven2/")
+              }
+          }
+          rootProject.name = "AuroraBrowser"
+          include(":app")
+          EOF
 
-            val settings = GeckoRuntimeSettings.Builder()
-                .contentBlocking(contentBlocking)
-                .javaScriptEnabled(true)
-                .automaticFontSizeAdjustment(true)
-                .build()
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.9.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
 
-            return GeckoRuntime.create(context.applicationContext, settings)
-        }
-    }
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+          android {
+              namespace = "com.aurora.browser"
+              compileSdk = 35
 
-        // 1. Instagram कलरफुल थीम वाला UI बनाएं
-        setContentView(buildInstagramThemeUI())
+              defaultConfig {
+                  applicationId = "com.aurora.browser"
+                  minSdk = 23
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
 
-        // 2. पहला टैब खोलें
-        createNewTab("https://google.com", isPrivate = false)
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
 
-        // 3. कंट्रोल और बैक बटन सेट करें
-        setupControls()
-        setupBackNavigation()
-    }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
 
-    // Instagram ग्रेडिएंट बैकग्राउंड बनाने का हेल्पर
-    private fun getInstaGradient(isPrivate: Boolean): GradientDrawable {
-        return if (isPrivate) {
-            GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#141E30"), Color.parseColor("#243B55"))
-            )
-        } else {
-            GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor("#F58529"), // Insta Orange
-                    Color.parseColor("#DD2A7B"), // Insta Pink
-                    Color.parseColor("#8134AF"), // Insta Purple
-                    Color.parseColor("#515BD4")  // Insta Blue
-                )
-            )
-        }
-    }
+          dependencies {
+              implementation("org.mozilla.geckoview:geckoview:161.0.20261118180411")
+          }
+          EOF
 
-    private fun buildInstagramThemeUI(): LinearLayout {
-        val d = resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * d).toInt()
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-            layoutParams = ViewGroup.LayoutParams(-1, -1)
-        }
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="Aurora Browser"
+                  android:usesCleartextTraffic="false"
+                  android:hardwareAccelerated="true">
 
-        // 1. TOP INSTAGRAM GRADIENT HEADER
-        topHeaderLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = getInstaGradient(false)
-            elevation = dp(6).toFloat()
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(-1, -2)
-        }
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
 
-        // URL बार + रिलोड + बुकमार्क रो
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, dp(46))
-        }
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
 
-        val urlPillBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#F2FFFFFF"))
-            cornerRadius = dp(24).toFloat()
-        }
+          cat > app/src/main/java/com/aurora/browser/MainActivity.kt <<'EOF'
+          package com.aurora.browser
 
-        urlInput = EditText(this).apply {
-            hint = "Search Google or type URL..."
-            imeOptions = EditorInfo.IME_ACTION_GO
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-            maxLines = 1
-            isSingleLine = true
-            textSize = 14f
-            setSelectAllOnFocus(true)
-            setTextColor(Color.parseColor("#1C1E21"))
-            setHintTextColor(Color.parseColor("#65676B"))
-            background = urlPillBg
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                setMargins(dp(4), 0, dp(6), 0)
-            }
-        }
+          import android.app.*
+          import android.os.*
+          import android.content.*
+          import android.graphics.Color
+          import android.net.Uri
+          import android.view.*
+          import android.view.inputmethod.EditorInfo
+          import android.widget.*
+          import org.mozilla.geckoview.*
+          import org.json.JSONArray
 
-        btnBookmark = createEmojiButton("☆", dp(38))
-        btnReload = createEmojiButton("↻", dp(38))
+          class MainActivity : Activity() {
 
-        searchRow.addView(urlInput)
-        searchRow.addView(btnBookmark)
-        searchRow.addView(btnReload)
+              private lateinit var runtime: GeckoRuntime
+              private lateinit var root: LinearLayout
+              private lateinit var browserHost: FrameLayout
+              private lateinit var address: EditText
+              private lateinit var status: TextView
+              private lateinit var prefs: android.content.SharedPreferences
 
-        // क्विक स्पीड-डायल चिप्स (Google, YouTube, Insta, GitHub)
-        val quickScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = dp(6)
-            }
-        }
-        val quickRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val quickSites = listOf(
-            "🔥 Google" to "https://google.com",
-            "▶️ YouTube" to "https://youtube.com",
-            "📸 Instagram" to "https://instagram.com",
-            "💻 GitHub" to "https://github.com",
-            "📰 News" to "https://google.com"
-        )
-        for ((label, siteUrl) in quickSites) {
-            val chip = TextView(this).apply {
-                text = label
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#33FFFFFF"))
-                    cornerRadius = dp(16).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                    rightMargin = dp(6)
-                }
-                setOnClickListener { loadUrlInCurrentTab(siteUrl) }
-            }
-            quickRow.addView(chip)
-        }
-        quickScroll.addView(quickRow)
+              private val purple = Color.rgb(131, 58, 180)
+              private val pink = Color.rgb(253, 29, 125)
+              private val orange = Color.rgb(245, 96, 64)
 
-        topHeaderLayout.addView(searchRow)
-        topHeaderLayout.addView(quickScroll)
+              private data class Tab(
+                  val session: GeckoSession,
+                  val privateMode: Boolean,
+                  var url: String = "about:blank"
+              )
 
-        // 2. COLORFUL PROGRESS BAR
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            visibility = View.GONE
-            progressDrawable.setColorFilter(
-                Color.parseColor("#DD2A7B"),
-                android.graphics.PorterDuff.Mode.SRC_IN
-            )
-            layoutParams = LinearLayout.LayoutParams(-1, dp(4))
-        }
+              private val tabs = mutableListOf<Tab>()
+              private var active = 0
+              private var desktopMode = false
+              private var trackingProtection = true
 
-        // 3. PURE MOZILLA GECKOVIEW ENGINE
-        geckoView = GeckoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-        }
+              private fun current(): Tab? =
+                  tabs.getOrNull(active)
 
-        // 4. BOTTOM NAVIGATION BAR
-        val bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#FAFAFA"))
-            elevation = dp(8).toFloat()
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            layoutParams = LinearLayout.LayoutParams(-1, dp(52))
-        }
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
 
-        btnBack = createBottomNavItem("◀", dp(44))
-        btnForward = createBottomNavItem("▶", dp(44))
-        btnHome = createBottomNavItem("🏠", dp(44))
+                  window.statusBarColor = purple
+                  window.navigationBarColor = Color.BLACK
 
-        // टैब काउंटर बॉक्स
-        tabCountBadge = TextView(this).apply {
+                  prefs = getSharedPreferences("aurora", MODE_PRIVATE)
+                  desktopMode = prefs.getBoolean("desktop", false)
+                  trackingProtection = prefs.getBoolean("tracking", true)
+
+                  runtime = GeckoRuntime.create(this)
+
+                  createInterface()
+                  newTab(false, "https://www.google.com")
+              }
+
+              private fun createInterface() {
+                  root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.WHITE)
+                  }
+
+                  val header = TextView(this).apply {
+                      text = "✦ AURORA BROWSER"
+                      textSize = 19f
+                      setTextColor(Color.WHITE)
+                      setPadding(16, 14, 16, 14)
+                      setBackgroundColor(purple)
+                  }
+                  root.addView(header)
+
+                  val addressRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(6, 6, 6, 6)
+                      setBackgroundColor(Color.rgb(245, 242, 250))
+                  }
+
+                  address = EditText(this).apply {
+                      hint = "Search or enter website"
+                      singleLine = true
+                      textSize = 14f
+                      setPadding(12, 5, 12, 5)
+                      setBackgroundColor(Color.WHITE)
+                      imeOptions = EditorInfo.IME_ACTION_GO
+                  }
+
+                  addressRow.addView(
+                      address,
+                      LinearLayout.LayoutParams(0, 48, 1f)
+                  )
+
+                  val go = Button(this).apply {
+                      text = "GO"
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(pink)
+                      setOnClickListener { navigate() }
+                  }
+                  addressRow.addView(go)
+                  root.addView(addressRow)
+
+                  address.setOnEditorActionListener { _, action, _ ->
+                      if (action == EditorInfo.IME_ACTION_GO) {
+                          navigate()
+                          true
+                      } else false
+                  }
+
+                  val toolbar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.rgb(250, 247, 255))
+                  }
+
+                  fun addButton(
+                      parent: LinearLayout,
+                      label: String,
+                      action: () -> Unit
+                  ) {
+                      val b = Button(this).apply {
+                          text = label
+                          textSize = 11f
+                          setTextColor(purple)
+                          setBackgroundColor(Color.TRANSPARENT)
+                          setOnClickListener { action() }
+                      }
+                      parent.addView(
+                          b,
+                          LinearLayout.LayoutParams(0, 46, 1f)
+                      )
+                  }
+
+                  addButton(toolbar, "Back") {
+                      current()?.session?.goBack()
+                  }
+                  addButton(toolbar, "Next") {
+                      current()?.session?.goForward()
+                  }
+                  addButton(toolbar, "Reload") {
+                      current()?.session?.reload()
+                  }
+                  addButton(toolbar, "Home") {
+                      load("https://www.google.com")
+                  }
+                  addButton(toolbar, "Tabs") {
+                      showTabs()
+                  }
+                  root.addView(toolbar)
+
+                  val menuRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+
+                  addButton(menuRow, "New") {
+                      newTab(false, "https://www.google.com")
+                  }
+                  addButton(menuRow, "Private") {
+                      newTab(true, "https://www.google.com")
+                  }
+                  addButton(menuRow, "Menu") {
+                      showMenu()
+                  }
+                  root.addView(menuRow)
+
+                  browserHost = FrameLayout(this)
+                  root.addView(
+                      browserHost,
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      )
+                  )
+
+                  status = TextView(this).apply {
+                      text = "Aurora is ready"
+                      textSize = 12f
+                      setTextColor(Color.WHITE)
+                      setPadding(12, 8, 12, 8)
+                      setBackgroundColor(purple)
+                  }
+                  root.addView(status)
+                  setContentView(root)
+              }
+
+              private fun makeSession(privateMode: Boolean): GeckoSession {
+                  val settings = GeckoSessionSettings.Builder()
+                      .usePrivateMode(privateMode)
+                      .useTrackingProtection(trackingProtection)
+                      .build()
+
+                  return GeckoSession(settings).also { session ->
+                      session.open(runtime)
+
+                      session.progressDelegate =
+                          object : GeckoSession.ProgressDelegate {
+                              override fun onPageStart(
+                                  session: GeckoSession,
+                                  url: String
+                              ) {
+                                  runOnUiThread {
+                                      current()?.let {
+                                          if (it.session === session) {
+                                              it.url = url
+                                              address.setText(url)
+                                              status.text = "Loading..."
+                                          }
+                                      }
+                                  }
+                              }
+
+                              override fun onPageStop(
+                                  session: GeckoSession,
+                                  success: Boolean
+                              ) {
+                                  runOnUiThread {
+                                      if (current()?.session === session) {
+                                          status.text =
+                                              if (success) "Page loaded"
+                                              else "Page load failed"
+                                          saveHistory(current()?.url ?: "")
+                                      }
+                                  }
+                              }
+                          }
+                  }
+              }
+
+              private fun newTab(
+                  privateMode: Boolean,
+                  url: String
+              ) {
+                  val session = makeSession(privateMode)
+                  tabs.add(Tab(session, privateMode, url))
+                  active = tabs.lastIndex
+                  showActiveTab()
+                  session.loadUri(url)
+              }
+
+              private fun showActiveTab() {
+                  val tab = current() ?: return
+                  browserHost.removeAllViews()
+
+                  val view = GeckoView(this)
+                  browserHost.addView(
+                      view,
+                      FrameLayout.LayoutParams(
+                          -1,
+                          -1
+                      )
+                  )
+
+                  view.setSession(tab.session)
+                  address.setText(tab.url)
+
+                  status.text =
+                      if (tab.privateMode) "Private browsing"
+                      else "Normal browsing"
+              }
+
+              private fun switchTab(index: Int) {
+                  if (index !in tabs.indices) return
+                  active = index
+                  showActiveTab()
+              }
+
+              private fun closeTab(index: Int) {
+                  if (index !in tabs.indices) return
+
+                  tabs[index].session.close()
+                  tabs.removeAt(index)
+
+                  if (tabs.isEmpty()) {
+                      newTab(false, "https://www.google.com")
+                      return
+                  }
+
+                  active = index.coerceAtMost(tabs.lastIndex)
+                  showActiveTab()
+              }
+
+              private fun showTabs() {
+                  val labels = tabs.mapIndexed { i, tab ->
+                      val mode =
+                          if (tab.privateMode) "Private" else "Normal"
+                      "${i + 1}. $mode — ${tab.url.take(45)}"
+                  }.toTypedArray()
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Open tabs (${tabs.size})")
+                      .setItems(labels) { _, which ->
+                          switchTab(which)
+                      }
+                      .setNeutralButton("Close current") { _, _ ->
+                          closeTab(active)
+                      }
+                      .setPositiveButton("New tab") { _, _ ->
+                          newTab(false, "https://www.google.com")
+                      }
+                      .show()
+              }
+
+              private fun navigate() {
+                  var text = address.text.toString().trim()
+                  if (text.isBlank()) return
+
+                  if (!text.contains("://")) {
+                      text = if (
+                          text.contains(".") &&
+                          !text.contains(" ")
+                      ) {
+                          "https://$text"
+                      } else {
+                          "https://www.google.com/search?q=" +
+                              Uri.encode(text)
+                      }
+                  }
+
+                  load(text)
+              }
+
+              private fun load(url: String) {
+                  current()?.let {
+                      it.url = url
+                      it.session.loadUri(url)
+                  }
+              }
+
+              private fun saveHistory(url: String) {
+                  val tab = current() ?: return
+                  if (tab.privateMode || url.isBlank()) return
+
+                  val list = JSONArray(
+                      prefs.getString("history", "[]")
+                  )
+
+                  list.put(url)
+
+                  while (list.length() > 500) {
+                      list.remove(0)
+                  }
+
+                  prefs.edit()
+                      .putString("history", list.toString())
+                      .apply()
+              }
+
+              private fun showHistory() {
+                  val list = JSONArray(
+                      prefs.getString("history", "[]")
+                  )
+
+                  val items = ArrayList<String>()
+                  for (i in list.length() - 1 downTo 0) {
+                      items.add(list.optString(i))
+                  }
+
+                  if (items.isEmpty()) {
+                      message("History", "No browsing history yet.")
+                      return
+                  }
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Browsing history")
+                      .setItems(items.toTypedArray()) { _, which ->
+                          load(items[which])
+                      }
+                      .setNeutralButton("Clear history") { _, _ ->
+                          prefs.edit().remove("history").apply()
+                          message("History", "History cleared.")
+                      }
+                      .setNegativeButton("Close", null)
+                      .show()
+              }
+
+              private fun addBookmark() {
+                  val url = current()?.url ?: return
+                  if (url.isBlank()) return
+
+                  val list = JSONArray(
+                      prefs.getString("bookmarks", "[]")
+                  )
+
+                  if ((0 until list.length()).any {
+                      list.optString(it) == url
+                  }) {
+                      message("Bookmark", "Already bookmarked.")
+                      return
+                  }
+
+                  list.put(url)
+                  prefs.edit()
+                      .putString("bookmarks", list.toString())
+                      .apply()
+
+                  message("Bookmark", "Bookmark saved.")
+              }
+
+              private fun showBookmarks() {
+                  val list = JSONArray(
+                      prefs.getString("bookmarks", "[]")
+                  )
+
+                  val items = ArrayList<String>()
+                  for (i in 0 until list.length()) {
+                      items.add(list.optString(i))
+                  }
+
+                  if (items.isEmpty()) {
+                      message("Bookmarks", "No bookmarks saved.")
+                      return
+                  }
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Bookmarks")
+                      .setItems(items.toTypedArray()) { _, which ->
+                          load(items[which])
+                      }
+                      .setNeutralButton("Clear all") { _, _ ->
+                          prefs.edit().remove("bookmarks").apply()
+                      }
+                      .setNegativeButton("Close", null)
+                      .show()
+              }
+
+              private fun showMenu() {
+                  val options = arrayOf(
+                      "Add bookmark",
+                      "Bookmarks",
+                      "History",
+                      "Find in page",
+                      "Download current URL",
+                      "Desktop mode",
+                      "Tracking protection",
+                      "Clear saved browser history",
+                      "Share page",
+                      "Close current tab"
+                  )
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Aurora menu")
+                      .setItems(options) { _, which ->
+                          when (which) {
+                              0 -> addBookmark()
+                              1 -> showBookmarks()
+                              2 -> showHistory()
+                              3 -> findInPage()
+                              4 -> downloadCurrent()
+                              5 -> toggleDesktop()
+                              6 -> toggleTracking()
+                              7 -> clearHistory()
+                              8 -> sharePage()
+                              9 -> closeTab(active)
+                          }
+                      }
+                      .show()
+              }
+
+              private fun findInPage() {
+                  val input = EditText(this)
+                  input.hint = "Text to find"
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Find in page")
+                      .setView(input)
+                      .setPositiveButton("Find") { _, _ ->
+                          val query = input.text.toString()
+                          if (query.isNotBlank()) {
+                              current()?.session?.getFinder()
+                                  ?.find(query, 0)
+                          }
+                      }
+                      .setNegativeButton("Cancel", null)
+                      .show()
+              }
+
+              private fun downloadCurrent() {
+                  val url = current()?.url ?: return
+
+                  if (!url.startsWith("https://") &&
+                      !url.startsWith("http://")) {
+                      message("Download", "No downloadable web URL.")
+                      return
+                  }
+
+                  try {
+                      val request =
+                          DownloadManager.Request(Uri.parse(url))
+                              .setTitle("Aurora download")
+                              .setDescription(url)
+                              .setNotificationVisibility(
+                                  DownloadManager.Request
+                                      .VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                              )
+                              .setDestinationInExternalFilesDir(
+                                  this,
+                                  Environment.DIRECTORY_DOWNLOADS,
+                                  "aurora_${System.currentTimeMillis()}"
+                              )
+
+                      val manager = getSystemService(
+                          DOWNLOAD_SERVICE
+                      ) as DownloadManager
+
+                      manager.enqueue(request)
+                      message(
+                          "Download",
+                          "Download requested. Check Android notifications."
+                      )
+                  } catch (e: Exception) {
+                      message("Download error", e.message ?: "Unknown error")
+                  }
+              }
+
+              private fun toggleDesktop() {
+                  desktopMode = !desktopMode
+                  prefs.edit().putBoolean("desktop", desktopMode).apply()
+
+                  message(
+                      "Desktop mode",
+                      "Setting saved. Reload the page to apply where supported."
+                  )
+                  current()?.session?.reload()
+              }
+
+              private fun toggleTracking() {
+                  trackingProtection = !trackingProtection
+                  prefs.edit()
+                      .putBoolean("tracking", trackingProtection)
+                      .apply()
+
+                  message(
+                      "Tracking protection",
+                      "New tabs will use the updated setting."
+                  )
+              }
+
+              private fun clearHistory() {
+                  prefs.edit().remove("history").apply()
+                  message("History", "Saved history cleared.")
+              }
+
+              private fun sharePage() {
+                  val url = current()?.url ?: return
+
+                  val intent = Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_TEXT, url)
+                  }
+
+                  startActivity(
+                      Intent.createChooser(intent, "Share page")
+                  )
+              }
+
+              private fun message(title: String, text: String) {
+                  AlertDialog.Builder(this)
+                      .setTitle(title)
+                      .setMessage(text)
+                      .setPositiveButton("OK", null)
+                      .show()
+              }
+
+              override fun onBackPressed() {
+                  val session = current()?.session
+                  if (session?.canGoBack() == true) {
+                      session.goBack()
+                  } else if (tabs.size > 1) {
+                      closeTab(active)
+                  } else {
+                      super.onBackPressed()
+                  }
+              }
+
+              override fun onDestroy() {
+                  tabs.forEach {
+                      try {
+                          it.session.close()
+                      } catch (_: Exception) {
+                      }
+                  }
+                  tabs.clear()
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Browser-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

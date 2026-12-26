@@ -10,7 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.*
-import androidx.drawerlayout.widget.DrawerLayout
+import android.view.ContextThemeWrapper
 import org.mozilla.geckoview.*
 
 class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false }
@@ -24,7 +24,6 @@ class MainActivity : Activity() {
   private lateinit var view: GeckoView
   private lateinit var bar: EditText
   private lateinit var progress: ProgressBar
-  private lateinit var drawer: DrawerLayout
   private lateinit var count: Button
   private var ublock = "install ho raha hai / nahi hua"
   private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
@@ -49,63 +48,67 @@ class MainActivity : Activity() {
   private fun safe(u: Uri?) = u?.takeIf { it.scheme == "http" || it.scheme == "https" }?.toString()
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); safe(i.data)?.let { newTab(false, it) } }
 
-  private fun btn(text: String, color: Int, act: () -> Unit) = Button(this).apply {
-    this.text = text; isAllCaps = false; setTextColor(Color.WHITE); textSize = 16f
-    minWidth = 0; minimumWidth = 0
-    background = GradientDrawable().apply { setColor(color); cornerRadius = dp(14).toFloat() }
-    setOnClickListener { act() }
+  private fun icon(res: Int, act: (View) -> Unit) = ImageButton(this).apply {
+    setImageResource(res); setBackgroundColor(Color.TRANSPARENT); setPadding(dp(6), dp(6), dp(6), dp(6))
+    scaleType = ImageView.ScaleType.FIT_CENTER
+    setOnClickListener { act(it) }
+  }
+  private fun round(fill: String, r: Int) = GradientDrawable().apply {
+    setColor(Color.parseColor(fill)); cornerRadius = dp(r).toFloat(); setStroke(dp(1), Color.parseColor("#5A48C8"))
   }
 
   private fun buildUi() {
+    window.statusBarColor = Color.parseColor("#0B0A1C")
+    window.navigationBarColor = Color.parseColor("#0B0A1C")
     view = GeckoView(this)
     bar = EditText(this).apply {
-      setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setSingleLine(); hint = "Search ya address"; imeOptions = EditorInfo.IME_ACTION_GO; setSelectAllOnFocus(true)
+      setSingleLine(); hint = "Search or enter address"; textSize = 14f
+      setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#8F8BB0"))
+      background = round("#14122A", 20); setPadding(dp(14), 0, dp(14), 0)
+      inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+      imeOptions = EditorInfo.IME_ACTION_GO; setSelectAllOnFocus(true)
       setOnEditorActionListener { _, _, _ -> load(text.toString()); clearFocus(); true }
     }
-    progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-    count = btn("1", Color.parseColor("#00897B")) { showTabs() }
-    drawer = DrawerLayout(this)
+    progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.INVISIBLE }
+    count = Button(this).apply {
+      textSize = 12f; setTextColor(Color.WHITE); background = round("#1F1D36", 6)
+      minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(0, 0, 0, 0)
+      setOnClickListener { showTabs() }
+    }
     val top = LinearLayout(this).apply {
-      gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.parseColor("#1A1830")); setPadding(dp(6), dp(4), dp(6), dp(4))
-      addView(btn("☰", Color.parseColor("#5B2BE0")) { drawer.openDrawer(Gravity.START) }, dp(48), dp(44))
-      addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
-      addView(count, dp(48), dp(44))
+      gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.parseColor("#1F1D36")); setPadding(dp(2), dp(7), dp(2), dp(7))
+      addView(icon(R.drawable.ic_back) { cur?.session?.goBack() }, dp(34), dp(38))
+      addView(icon(R.drawable.ic_fwd) { cur?.session?.goForward() }, dp(34), dp(38))
+      addView(icon(R.drawable.ic_reload) { cur?.session?.reload() }, dp(34), dp(38))
+      addView(icon(R.drawable.ic_home) { load(home) }, dp(34), dp(38))
+      addView(bar, LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(2), 0, dp(6), 0) })
+      addView(count, dp(26), dp(26))
+      addView(icon(R.drawable.ic_more) { showMenu(it) }, dp(34), dp(38))
     }
-    val main = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      addView(top)
-      addView(LinearLayout(this@MainActivity).apply {
-        setBackgroundColor(Color.parseColor("#1A1830"))
-        listOf<Pair<String, () -> Unit>>(
-          "←" to { cur?.session?.goBack() }, "→" to { cur?.session?.goForward() },
-          "⟳" to { cur?.session?.reload() }, "⌂" to { load(home) },
-          "+" to { newTab(false, home) }, "🕶" to { newTab(true, home) }, "🖥" to { toggleDesktop() }
-        ).forEach { (t, a) ->
-          addView(btn(t, Color.parseColor("#5B2BE0")) { a() },
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), 0, dp(2), dp(4)) })
+    setContentView(LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0A1C"))
+      addView(top); addView(progress, -1, dp(2)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+    })
+  }
+
+  private fun showMenu(anchor: View) {
+    val m = PopupMenu(ContextThemeWrapper(this, android.R.style.Theme_Material), anchor)
+    val items = listOf<Pair<String, () -> Unit>>(
+      "New tab" to { newTab(false, home) },
+      "New private tab" to { newTab(true, home) },
+      "Tabs (${tabs.size})" to { showTabs() },
+      "Close this tab" to { cur?.let { close(it) } },
+      (if (desktop) "Desktop site  ✓" else "Desktop site") to { toggleDesktop() },
+      "Share link" to {
+        cur?.url?.takeIf { it != home }?.let {
+          startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), "Share"))
         }
-      })
-      addView(progress, -1, dp(3)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-    }
-    val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16)) }
-    listOf<Triple<String, String, () -> Unit>>(
-      Triple("← Peeche", "#3949AB", { cur?.session?.goBack() }),
-      Triple("→ Aage", "#3949AB", { cur?.session?.goForward() }),
-      Triple("⟳ Reload", "#00897B", { cur?.session?.reload() }),
-      Triple("⌂ Home", "#00897B", { load(home) }),
-      Triple("+ Naya tab", "#F4511E", { newTab(false, home) }),
-      Triple("🕶 Private tab", "#424242", { newTab(true, home) }),
-      Triple("🖥 Desktop mode", "#1565C0", { toggleDesktop() }),
-      Triple("▦ Sabhi tabs", "#8E24AA", { showTabs() }),
-      Triple("⚙ Settings", "#6D4C41", { showSettings() })
-    ).forEach { (t, c, a) ->
-      menu.addView(btn(t, Color.parseColor(c)) { drawer.closeDrawers(); a() },
-        LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
-    }
-    val side = ScrollView(this).apply { setBackgroundColor(Color.WHITE); addView(menu) }
-    drawer.addView(main, DrawerLayout.LayoutParams(-1, -1))
-    drawer.addView(side, DrawerLayout.LayoutParams(dp(260), -1, Gravity.START))
-    setContentView(drawer)
+      },
+      "Settings" to { showSettings() }
+    )
+    items.forEachIndexed { i, x -> m.menu.add(0, i, i, x.first) }
+    m.setOnMenuItemClickListener { items[it.itemId].second(); true }
+    m.show()
   }
 
   private fun load(input: String) {
@@ -216,7 +219,7 @@ class MainActivity : Activity() {
   private fun showSettings() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.1\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.2\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }
@@ -227,7 +230,6 @@ class MainActivity : Activity() {
   override fun onBackPressed() {
     val t = cur
     when {
-      drawer.isDrawerOpen(Gravity.START) -> drawer.closeDrawers()
       t?.canBack == true -> t.session?.goBack()
       tabs.size > 1 && t != null -> close(t)
       else -> super.onBackPressed()

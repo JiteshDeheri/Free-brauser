@@ -29,6 +29,11 @@ class MainActivity : Activity() {
   private val tabs = mutableListOf<Tab>()
   private val recent = mutableListOf<Tab>()
   private var cur: Tab? = null
+  private var downY = 0f
+  override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+    if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) downY = ev.rawY
+    return super.dispatchTouchEvent(ev)
+  }
   private val extras by lazy { Extras(this) { load(it) } }
   private lateinit var view: GeckoView
   private lateinit var bar: EditText
@@ -102,7 +107,11 @@ class MainActivity : Activity() {
       addView(top); addView(View(this@MainActivity).apply { setBackgroundColor(accentColor()) }, -1, dp(1)); addView(progress, -1, dp(2)); addView(androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this@MainActivity).also { sw ->
         swipe = sw; sw.addView(view)
         sw.setColorSchemeColors(accentColor()); sw.setProgressBackgroundColorSchemeColor(Color.parseColor("#17143A"))
-        sw.setOnChildScrollUpCallback { _, _ -> (cur?.y ?: 0) > 0 }
+        sw.setOnChildScrollUpCallback { _, _ ->
+          // refresh sirf tab jab ungli page ke upari hisse se khiche (chat scroll par reload na ho)
+          val at = IntArray(2); sw.getLocationOnScreen(at)
+          (cur?.y ?: 0) > 0 || downY > at[1] + sw.height / 4
+        }
         sw.setOnRefreshListener { val x = cur?.session; if (x != null) x.reload() else sw.isRefreshing = false }
       }, LinearLayout.LayoutParams(-1, 0, 1f))
     })
@@ -477,7 +486,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.8", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.9", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

@@ -42,15 +42,13 @@ class Extras(private val a: Activity, private val open: (String) -> Unit) {
 
   fun show(key: String, name: String) {
     val l = items(key)
-    val b = dialog("$name (${l.size})").setPositiveButton("Band", null)
-    b.setItems(l.map { it.first }.toTypedArray()) { _, i ->
-      val u = l[i].second
+    val rows = l.map { (t, u) -> t to {
       if (!u.startsWith("content:")) open(u) else try {
         a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
       } catch (e: Exception) { toast("File kholne wala app nahi mila") }
-    }
-    if (l.isNotEmpty()) b.setNegativeButton("List saaf") { _, _ -> clear(key) }
-    b.show()
+    } }
+    a.neon("$name (${l.size})", if (l.isEmpty()) "Abhi khali hai" else null, rows,
+      buttons = if (l.isEmpty()) listOf("Band" to {}) else listOf("List saaf" to { clear(key) }, "Band" to {}))
   }
 
   fun download(r: WebResponse, private: Boolean) {
@@ -60,10 +58,9 @@ class Extras(private val a: Activity, private val open: (String) -> Unit) {
     // naam se folder wale characters hatao
     val name = URLUtil.guessFileName(r.uri, head("content-disposition"), type)
       .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trimStart('.').takeLast(100).ifEmpty { "download" }
-    dialog("Download karein?").setMessage("$name\n\n${Uri.parse(r.uri).host ?: ""}")
-      .setNegativeButton("Nahi") { _, _ -> body.close() }
-      .setOnCancelListener { body.close() }
-      .setPositiveButton("Haan") { _, _ ->
+    var go = false
+    a.neon("Download karein?", "$name\n\n${Uri.parse(r.uri).host ?: ""}", buttons = listOf("Nahi" to {}, "Download" to {
+      go = true
         toast("Download shuru: $name")
         Thread {
           var target: Uri? = null
@@ -88,7 +85,7 @@ class Extras(private val a: Activity, private val open: (String) -> Unit) {
             a.runOnUiThread { toast("Download fail hua") }
           }
         }.start()
-      }.show()
+    }), onClose = { a.window.decorView.post { if (!go) body.close() } })
   }
 
   private fun key(): SecretKey {
@@ -111,34 +108,37 @@ class Extras(private val a: Activity, private val open: (String) -> Unit) {
     val data = c.doFinal(JSONArray(l.map { JSONArray(listOf(it.first, it.second)) }).toString().toByteArray())
     p.edit().putString("vault", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(data, Base64.NO_WRAP)).apply()
   }
-  private fun secure(d: AlertDialog) { d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); d.show() }
-
   fun vault() {
     val l = try { readVault() } catch (e: Exception) { toast("Password vault khul nahi paya"); return }
-    secure(dialog("Passwords (${l.size})").setPositiveButton("+ Naya") { _, _ -> addPassword(l) }
-      .setNegativeButton("Band", null)
-      .setItems(l.map { it.first }.toTypedArray()) { _, i ->
-        secure(dialog(l[i].first).setMessage(l[i].second)
-          .setPositiveButton("Password copy") { _, _ ->
-            val clip = ClipData.newPlainText("password", l[i].second.substringAfter("\nPassword: "))
-            if (Build.VERSION.SDK_INT >= 24) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-            a.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-          }
-          .setNegativeButton("Delete") { _, _ -> l.removeAt(i); writeVault(l) }
-          .setNeutralButton("Band", null).create())
-      }.create())
+    val rows = l.mapIndexed { i, x -> "\uD83D\uDD11  ${x.first}" to { entry(l, i) } }
+    a.neon("Password Vault (${l.size})", if (l.isEmpty()) "Koi password save nahi hai" else null, rows,
+      buttons = listOf("Band" to {}, "+ Naya" to { addPassword(l) }), secure = true)
+  }
+  private fun entry(l: MutableList<Pair<String, String>>, i: Int) {
+    a.neon(l[i].first, l[i].second, secure = true, buttons = listOf(
+      "Delete" to { l.removeAt(i); writeVault(l); vault() },
+      "Copy" to {
+        val clip = ClipData.newPlainText("password", l[i].second.substringAfter("\nPassword: "))
+        if (Build.VERSION.SDK_INT >= 24) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        a.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+      },
+      "Band" to {}))
   }
   private fun addPassword(l: MutableList<Pair<String, String>>) {
     fun field(h: String, t: Int) = EditText(a).apply {
       hint = h; inputType = t; imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      setTextColor(-1); setHintTextColor(0xFF8F8BB0.toInt()); background = a.neonBox("#14122A", 14); setPadding(36, 28, 36, 28)
     }
     val site = field("Site", 1); val user = field("Username", 1); val pass = field("Password", 129)
-    val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 16, 48, 0); addView(site); addView(user); addView(pass) }
-    secure(dialog("Naya password").setView(box).setNegativeButton("Cancel", null)
-      .setPositiveButton("Save") { _, _ ->
-        if (site.text.isNotBlank() && pass.text.isNotEmpty()) {
-          l.add("${site.text} (${user.text})" to "Username: ${user.text}\nPassword: ${pass.text}"); writeVault(l)
-        }
-      }.create())
+    val box = LinearLayout(a).apply {
+      orientation = LinearLayout.VERTICAL
+      listOf(site, user, pass).forEach { addView(it, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 8, 0, 8) }) }
+    }
+    a.neon("Naya password", body = box, secure = true, buttons = listOf("Cancel" to {}, "Save" to {
+      if (site.text.isNotBlank() && pass.text.isNotEmpty()) {
+        l.add("${site.text} (${user.text})" to "Username: ${user.text}\nPassword: ${pass.text}"); writeVault(l)
+      }
+      vault()
+    }))
   }
 }

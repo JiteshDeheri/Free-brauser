@@ -12,7 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 import org.mozilla.geckoview.*
 
-class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null; var pending = false; var full = false }
+class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null; var pending = false; var full = false; var y = 0 }
 
 class SafeView(c: android.content.Context) : GeckoView(c) {
   var incognito = false
@@ -34,6 +34,7 @@ class MainActivity : Activity() {
   private lateinit var bar: EditText
   private lateinit var progress: ProgressBar
   private lateinit var count: Button
+  private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
   private var ublock = "install ho raha hai / nahi hua"
   private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
   private val home = "resource://android/assets/home.html"
@@ -65,7 +66,7 @@ class MainActivity : Activity() {
   }
   private fun round(fill: String, r: Int) = GradientDrawable().apply {
     colors = intArrayOf(Color.parseColor(fill), Color.parseColor("#0E1030")); orientation = GradientDrawable.Orientation.TL_BR
-    cornerRadius = dp(r).toFloat(); setStroke(dp(1), Color.parseColor("#2FD8FF"))
+    cornerRadius = dp(r).toFloat(); setStroke(dp(1), accentColor())
   }
 
   private fun buildUi() {
@@ -88,9 +89,6 @@ class MainActivity : Activity() {
     }
     val top = LinearLayout(this).apply {
       gravity = Gravity.CENTER_VERTICAL; background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#0B0A1C"), Color.parseColor("#241A5E"), Color.parseColor("#0B2A45"))); setPadding(dp(2), dp(7), dp(2), dp(7))
-      addView(icon(R.drawable.ic_back) { cur?.session?.goBack() }, dp(34), dp(38))
-      addView(icon(R.drawable.ic_fwd) { cur?.session?.goForward() }, dp(34), dp(38))
-      addView(icon(R.drawable.ic_reload) { cur?.session?.reload() }, dp(34), dp(38))
       addView(icon(R.drawable.ic_home) { load(home) }, dp(34), dp(38))
       addView(bar, LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(2), 0, dp(6), 0) })
       addView(count, dp(26), dp(26))
@@ -99,7 +97,12 @@ class MainActivity : Activity() {
     topBar = top; paintBar()
     setContentView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0A1C"))
-      addView(top); addView(View(this@MainActivity).apply { setBackgroundColor(Color.parseColor("#2FD8FF")) }, -1, dp(1)); addView(progress, -1, dp(2)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+      addView(top); addView(View(this@MainActivity).apply { setBackgroundColor(accentColor()) }, -1, dp(1)); addView(progress, -1, dp(2)); addView(androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this@MainActivity).also { sw ->
+        swipe = sw; sw.addView(view)
+        sw.setColorSchemeColors(accentColor()); sw.setProgressBackgroundColorSchemeColor(Color.parseColor("#17143A"))
+        sw.setOnChildScrollUpCallback { _, _ -> (cur?.y ?: 0) > 0 }
+        sw.setOnRefreshListener { val x = cur?.session; if (x != null) x.reload() else sw.isRefreshing = false }
+      }, LinearLayout.LayoutParams(-1, 0, 1f))
     })
   }
 
@@ -130,6 +133,8 @@ class MainActivity : Activity() {
       Triple("\u29D6", "History", { extras.show("hist", "History") }),
       Triple("\u2913", "Downloads", { extras.show("downloads", "Downloads") }),
       Triple("\u26BF", "Passwords", { openVault() }),
+      Triple("\u2192", "Forward", { cur?.session?.goForward(); Unit }),
+      Triple("\u2726", "Customize", { customize() }),
       Triple("\u2699", "Settings", { showSettings() })
     )
     items.chunked(3).forEach { three ->
@@ -162,7 +167,7 @@ class MainActivity : Activity() {
       !s.contains(' ') && s.contains('.') && !s.contains(':') -> "https://$s"
       else -> engines[prefs.getInt("engine", 0)].second + Uri.encode(s)
     }
-    cur?.session?.loadUri(if (url == home && cur?.private == true) "$home#p" else url)
+    cur?.session?.loadUri(if (url == home) homeUrl(cur?.private == true) else url)
   }
 
   private fun makeSession(tab: Tab): GeckoSession {
@@ -171,7 +176,7 @@ class MainActivity : Activity() {
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
         if (url == null || url.startsWith("data:")) return
-        tab.url = url; tab.pending = false
+        tab.url = url; tab.pending = false; tab.y = 0
         if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
       }
       override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
@@ -195,8 +200,12 @@ class MainActivity : Activity() {
       override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { tab.media = null; tab.playing = false; updateService() }
     }
     s.promptDelegate = prompts
+    s.scrollDelegate = object : GeckoSession.ScrollDelegate {
+      override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) { tab.y = scrollY }
+    }
     s.progressDelegate = object : GeckoSession.ProgressDelegate {
       override fun onPageStop(session: GeckoSession, success: Boolean) {
+        if (tab == cur) swipe.isRefreshing = false
         if (success && !tab.private && tab.url.startsWith("http")) extras.add("hist", tab.title, tab.url)
       }
       override fun onProgressChange(session: GeckoSession, p: Int) {
@@ -234,7 +243,7 @@ class MainActivity : Activity() {
     Toast.makeText(this, if (desktop) "Desktop mode ON" else "Desktop mode OFF", Toast.LENGTH_SHORT).show()
   }
 
-  private fun newTab(private: Boolean, url: String) { val t = Tab(private, if (private && url == home) "$home#p" else url); tabs.add(t); select(t) }
+  private fun newTab(private: Boolean, url: String) { val t = Tab(private, if (url == home) homeUrl(private) else url); tabs.add(t); select(t) }
   private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; t.playing = false; t.media = null; recent.remove(t); updateService() }
 
   private fun select(t: Tab) {
@@ -274,8 +283,10 @@ class MainActivity : Activity() {
   override fun onActivityResult(code: Int, result: Int, data: Intent?) { if (code == 7 && result == RESULT_OK) extras.vault() }
 
   private fun fullScreen(on: Boolean) {
-    val root = view.parent as LinearLayout
-    for (i in 0 until root.childCount) root.getChildAt(i).let { if (it != view) it.visibility = if (on) View.GONE else View.VISIBLE }
+    val holder = view.parent as View
+    val root = holder.parent as LinearLayout
+    swipe.isEnabled = !on
+    for (i in 0 until root.childCount) root.getChildAt(i).let { if (it != holder) it.visibility = if (on) View.GONE else View.VISIBLE }
     if (!on) progress.visibility = View.INVISIBLE
     window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
     requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -284,54 +295,103 @@ class MainActivity : Activity() {
   private val prompts = object : GeckoSession.PromptDelegate {
     override fun onAlertPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.AlertPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
       val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-      AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "").setPositiveButton("OK", null)
-        .setOnDismissListener { res.complete(prompt.dismiss()) }.show()
+      neon("Site ka message", prompt.message ?: "", buttons = listOf("OK" to {}), onClose = { res.complete(prompt.dismiss()) })
       return res
     }
     override fun onButtonPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ButtonPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
       val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
       var yes = false
-      AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "")
-        .setPositiveButton("OK") { _, _ -> yes = true }.setNegativeButton("Cancel", null)
-        .setOnDismissListener {
-          res.complete(prompt.confirm(if (yes) GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE else GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
-        }.show()
+      neon("Site puchh rahi hai", prompt.message ?: "", buttons = listOf("Cancel" to {}, "OK" to { yes = true }), onClose = {
+        window.decorView.post { res.complete(prompt.confirm(if (yes) GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE else GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE)) }
+      })
       return res
     }
     override fun onChoicePrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ChoicePrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
       if (prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE) return null
       val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      var picked: GeckoSession.PromptDelegate.ChoicePrompt.Choice? = null
       val list = prompt.choices.flatMap { c -> c.items?.toList() ?: listOf(c) }.filter { !it.separator && !it.disabled }
-      var picked = -1
-      AlertDialog.Builder(this@MainActivity).setItems(list.map { it.label }.toTypedArray()) { _, i -> picked = i }
-        .setOnDismissListener { res.complete(if (picked >= 0) prompt.confirm(list[picked]) else prompt.dismiss()) }.show()
+      neon("Chunein", items = list.map { c -> c.label to { picked = c } }, onClose = {
+        window.decorView.post { val p = picked; res.complete(if (p != null) prompt.confirm(p) else prompt.dismiss()) }
+      })
       return res
     }
   }
 
   private fun pick(title: String, names: List<String>, key: String, after: () -> Unit) {
-    AlertDialog.Builder(this).setTitle(title)
-      .setSingleChoiceItems(names.toTypedArray(), prefs.getInt(key, 0)) { d, i -> prefs.edit().putInt(key, i).apply(); d.dismiss(); after() }
-      .show()
+    neon(title, items = names.mapIndexed { i, n ->
+      (if (i == prefs.getInt(key, 0)) "\u25C9  $n" else "\u25CB  $n") to { prefs.edit().putInt(key, i).apply(); after() }
+    })
   }
 
   private fun showSettings() {
-    val items = arrayOf("Search engine: ${engines[prefs.getInt("engine", 0)].first}", "Theme colour: ${themes[prefs.getInt("theme", 0)].first}",
-      "Password autofill chunein", "History saaf karo", "Cookies aur cache saaf karo", "Downloads", "About aur Safe Browsing", "Strict tracking: " + (if (prefs.getBoolean("strict", false)) "ON" else "OFF"))
-    AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Settings").setItems(items) { _, i ->
-      when (i) {
-        0 -> pick("Search engine", engines.map { it.first }, "engine") { toast("Ho gaya") }
-        1 -> pick("Theme colour", themes.map { it.first }, "theme") { paintBar() }
-        2 -> try {
-          startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName")))
-        } catch (e: Exception) { toast("Phone Settings mein Autofill service chunein") }
-        3 -> { extras.clear("hist"); toast("History saaf") }
-        4 -> { runtime.storageController.clearData(StorageController.ClearFlags.ALL); toast("Data saaf") }
-        5 -> extras.show("downloads", "Downloads")
-        6 -> showAbout()
-        else -> { prefs.edit().putBoolean("strict", !prefs.getBoolean("strict", false)).apply(); toast("App restart ke baad lagega") }
-      }
-    }.show()
+    val strict = prefs.getBoolean("strict", false)
+    neon("Settings", items = listOf<Pair<String, () -> Unit>>(
+      "Search engine: ${engines[prefs.getInt("engine", 0)].first}" to { pick("Search engine", engines.map { it.first }, "engine") { toast("Ho gaya") } },
+      "Customize" to { customize() },
+      "Password autofill chunein" to {
+        try { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName"))) }
+        catch (e: Exception) { toast("Phone Settings mein Autofill service chunein") }
+      },
+      "Strict tracking: ${if (strict) "ON" else "OFF"}" to { prefs.edit().putBoolean("strict", !strict).apply(); toast("App restart ke baad lagega") },
+      "History saaf karo" to { extras.clear("hist"); toast("History saaf") },
+      "Cookies aur cache saaf karo" to { runtime.storageController.clearData(StorageController.ClearFlags.ALL); toast("Data saaf") },
+      "About aur Safe Browsing" to { showAbout() }
+    ))
+  }
+
+  private fun shortcuts(): MutableList<Pair<String, String>> {
+    val j = org.json.JSONArray(prefs.getString("sc", null) ?: """[["YouTube","https://m.youtube.com"],["Google","https://www.google.com"],["Discord","https://discord.com/app"],["GitHub","https://github.com"],["ChatGPT","https://chatgpt.com"]]""")
+    return MutableList(j.length()) { j.getJSONArray(it).getString(0) to j.getJSONArray(it).getString(1) }
+  }
+  private fun homeUrl(private: Boolean): String {
+    val o = org.json.JSONObject().put("p", private).put("g", prefs.getString("globe", "#4a24e0")).put("a", prefs.getString("accent", "#2FD8FF"))
+      .put("s", org.json.JSONArray(shortcuts().map { org.json.JSONArray(listOf(it.first, it.second)) }))
+    return home + "#" + Uri.encode(o.toString())
+  }
+  private fun refreshHome() {
+    tabs.filter { it.url.startsWith(home) }.forEach { t -> t.url = homeUrl(t.private); t.session?.loadUri(t.url) }
+  }
+
+  private val colours = listOf("Cyan" to "#2FD8FF", "Purple" to "#A46BFF", "Green" to "#2EE88A", "Orange" to "#FF9F43", "Pink" to "#FF4FA8", "Red" to "#FF4D5E")
+  private fun colour(title: String, key: String, after: () -> Unit) {
+    neon(title, items = colours.map { (n, c) -> "\u25CF  $n" to { prefs.edit().putString(key, c).apply(); after() } })
+  }
+  private fun customize() {
+    neon("Customize", items = listOf<Pair<String, () -> Unit>>(
+      "Neon colour" to { colour("Neon colour", "accent") { view.releaseSession(); buildUi(); cur?.let { select(it) }; refreshHome() } },
+      "Globe colour" to { colour("Globe colour", "globe") { refreshHome() } },
+      "Top bar colour" to { pick("Top bar colour", themes.map { it.first }, "theme") { paintBar() } },
+      "Shortcuts edit" to { editShortcuts() }
+    ))
+  }
+  private fun editShortcuts() {
+    val l = shortcuts()
+    neon("Shortcuts", items = l.mapIndexed { i, x -> "\u270E  ${x.first}" to { editOne(l, i) } },
+      buttons = listOf("Band" to {}, "+ Naya" to { editOne(l, -1) }))
+  }
+  private fun editOne(l: MutableList<Pair<String, String>>, i: Int) {
+    fun field(h: String, v: String) = EditText(this).apply {
+      hint = h; setText(v); setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+      background = neonBox("#14122A", 14); setPadding(dp(14), dp(12), dp(14), dp(12))
+    }
+    val name = field("Naam", if (i < 0) "" else l[i].first); val url = field("https://...", if (i < 0) "" else l[i].second)
+    val box = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      listOf(name, url).forEach { addView(it, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(4), 0, dp(4)) }) }
+    }
+    fun store() {
+      prefs.edit().putString("sc", org.json.JSONArray(l.map { org.json.JSONArray(listOf(it.first, it.second)) }).toString()).apply()
+      refreshHome(); editShortcuts()
+    }
+    val buttons = mutableListOf<Pair<String, () -> Unit>>("Cancel" to {}, "Save" to {
+      var u = url.text.toString().trim()
+      if (u.isNotEmpty() && !u.contains("://")) u = "https://$u"
+      if (name.text.isBlank() || !(u.startsWith("https://") || u.startsWith("http://"))) toast("Naam aur sahi address likho")
+      else { val x = name.text.toString().take(20) to u; if (i < 0) l.add(x) else l[i] = x; store() }
+    })
+    if (i >= 0) buttons.add(0, "Delete" to { l.removeAt(i); store() })
+    neon(if (i < 0) "Naya shortcut" else "Shortcut badlo", body = box, buttons = buttons)
   }
 
   private fun updateService() {
@@ -414,12 +474,8 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.6\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: ${if (prefs.getBoolean("strict", false)) "Strict" else "Standard"}\nSearch: ${engines[prefs.getInt("engine", 0)].first}\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
-      .setPositiveButton("OK", null)
-      .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
-      .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }
-      .show()
+    neon("SutraWeb 1.7", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+      buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 
   @Deprecated("Deprecated in Java")

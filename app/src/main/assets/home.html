@@ -8,7 +8,7 @@
 form{display:flex;width:min(560px,92%);margin:2vh auto;border:1px solid #6a55ff;border-radius:40px;padding:6px;background:#11102699}
 input{flex:1;min-width:0;background:none;border:0;color:#fff;font-size:16px;padding:8px 16px;outline:0}
 button{width:44px;height:44px;border:0;border-radius:50%;background:#5340ff;color:#fff;font-size:20px}
-nav{display:flex;justify-content:center;gap:2.5vw;margin-top:4vh}
+nav{display:flex;flex-wrap:wrap;justify-content:center;gap:2.5vw;margin-top:4vh}
 a{color:#eee;text-decoration:none;font-size:11px;width:62px}
 b{display:flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 auto 7px;border-radius:14px;background:#19182f;border:1px solid #2b2948;font-size:22px}
 footer{margin-top:auto;border-top:1px solid #2b2948;padding:14px;text-align:left;font-size:13px;color:#ccc;background:#0a0a1c}
@@ -20,8 +20,10 @@ body{background:linear-gradient(#2fd8ff0d 1px,transparent 1px) 0 0/34px 34px,lin
 #c,b{border-color:#2fd8ff66;box-shadow:0 0 14px #2fd8ff33}
 form{border-color:#2fd8ff;box-shadow:0 0 18px #2fd8ff55}
 #g{filter:drop-shadow(0 0 18px #6a55ffaa)}
+.p #x{position:static;display:flex;background:none;margin-top:6vh}
+.p #c,.p form,.p nav,.p footer{display:none}
 </style>
-<div id="x">X<small>Private</small></div>
+
 <svg id="w" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 35C25 30 40 85 62 78S85 40 100 36V100H0Z" fill="#171450"/><path d="M0 55C22 50 38 95 62 86S86 48 100 45V100H0Z" fill="#231a86" opacity=".75"/><path d="M0 92C30 70 45 100 68 82S90 50 100 52V100H0Z" fill="#3a22d0" opacity=".55"/></svg>
 <div id="c"><div id="t"></div><div id="d"></div></div>
 <svg id="g" viewBox="0 0 300 220">
@@ -31,6 +33,7 @@ form{border-color:#2fd8ff;box-shadow:0 0 18px #2fd8ff55}
 <g clip-path="url(#k)" fill="#a7a0ff" opacity=".45"><path d="M88 62l28-24 34-4 20 12-10 12 8 14-22 8-6 20-16-4-4-16-22-4z"/><path d="M140 112l22 4 20 16-8 22-14 10-6 30-10-24-10-30z"/><path d="M200 60l30 20-14 14-18-14z"/></g>
 <g id="front"></g>
 </svg>
+<div id="x">X<small>Private</small></div>
 <form action="https://duckduckgo.com/"><input name="q" placeholder="Search the web..." required><button>→</button></form>
 <nav>
 <a href="https://m.youtube.com"><b style="background:#e8131d">▶</b>YouTube</a>
@@ -41,7 +44,13 @@ form{border-color:#2fd8ff;box-shadow:0 0 18px #2fd8ff55}
 </nav>
 <footer>🛡 Tracker blocking: ON</footer>
 <script>
-if(location.hash==="#p")document.documentElement.className="p";
+let cfg={};try{cfg=JSON.parse(decodeURIComponent(location.hash.slice(1)))}catch(e){}
+onhashchange=()=>location.reload();
+if(cfg.p)document.documentElement.className="p";
+const hex=c=>/^#[0-9a-f]{6}$/i.test(c);
+if(hex(cfg.g))document.querySelectorAll('#e stop')[1].setAttribute('stop-color',cfg.g);
+if(hex(cfg.a))document.querySelectorAll('#c,form').forEach(e=>e.style.borderColor=cfg.a);
+if(Array.isArray(cfg.s)){const nav=document.querySelector('nav');nav.textContent='';cfg.s.forEach(([n,u])=>{if(!/^https?:\/\//.test(u))return;const a=document.createElement('a'),b=document.createElement('b');a.href=u;b.textContent=n.slice(0,1).toUpperCase();if(hex(cfg.a))b.style.borderColor=cfg.a;a.append(b,n);nav.append(a)})}
 const NS='http://www.w3.org/2000/svg',back=document.getElementById('back'),front=document.getElementById('front');
 function mk(tag,at){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);return e}
 const tilt=-20*Math.PI/180;

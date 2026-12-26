@@ -48,7 +48,9 @@ class MainActivity : Activity() {
         .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
         .safeBrowsing(if (prefs.getBoolean("safe", false)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE)
         .build()
-      rt = GeckoRuntime.create(applicationContext, GeckoRuntimeSettings.Builder().contentBlocking(cb).build())
+      rt = GeckoRuntime.create(applicationContext, GeckoRuntimeSettings.Builder().contentBlocking(cb)
+        .allowInsecureConnections(if (prefs.getBoolean("https", true)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL)
+        .remoteDebuggingEnabled(false).consoleOutput(false).build())
     }
     buildUi()
     setupUblock()
@@ -334,6 +336,7 @@ class MainActivity : Activity() {
         catch (e: Exception) { toast("Phone Settings mein Autofill service chunein") }
       },
       "Strict tracking: ${if (strict) "ON" else "OFF"}" to { prefs.edit().putBoolean("strict", !strict).apply(); toast("App restart ke baad lagega") },
+      "HTTPS-only: ${if (prefs.getBoolean("https", true)) "ON" else "OFF"}" to { prefs.edit().putBoolean("https", !prefs.getBoolean("https", true)).apply(); toast("App restart ke baad lagega") },
       "History saaf karo" to { extras.clear("hist"); toast("History saaf") },
       "Cookies aur cache saaf karo" to { runtime.storageController.clearData(StorageController.ClearFlags.ALL); toast("Data saaf") },
       "About aur Safe Browsing" to { showAbout() }
@@ -474,7 +477,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.7", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.8", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

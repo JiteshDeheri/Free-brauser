@@ -37,11 +37,12 @@ class PlayService : Service() {
     val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
     val toggle = PendingIntent.getService(this, 1, Intent(this, PlayService::class.java).setAction("toggle"), PendingIntent.FLAG_IMMUTABLE)
     val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-    startForeground(1, Notification.Builder(this, "play").setSmallIcon(R.drawable.ic_home)
+    try { startForeground(1, Notification.Builder(this, "play").setSmallIcon(R.drawable.ic_home)
       .setContentTitle(title).setContentText("SutraWeb").setContentIntent(open)
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .addAction(Notification.Action.Builder(Icon.createWithResource(this, icon), "Play/Pause", toggle).build())
       .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0)).build())
+    } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
     if (playing && lock?.isHeld == false) lock?.acquire(6 * 60 * 60 * 1000L)
     if (!playing && lock?.isHeld == true) lock?.release()
     return START_NOT_STICKY

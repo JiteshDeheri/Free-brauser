@@ -10,10 +10,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.*
-import android.view.ContextThemeWrapper
 import org.mozilla.geckoview.*
 
-class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false }
+class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null }
 
 class MainActivity : Activity() {
   companion object { private var rt: GeckoRuntime? = null }
@@ -42,6 +41,7 @@ class MainActivity : Activity() {
     }
     buildUi()
     setupUblock()
+    runtime.webExtensionController.ensureBuiltIn("resource://android/assets/bg/", "bg@sutraweb")
     newTab(false, safe(intent?.data) ?: home)
   }
 
@@ -92,23 +92,43 @@ class MainActivity : Activity() {
   }
 
   private fun showMenu(anchor: View) {
-    val m = PopupMenu(ContextThemeWrapper(this, android.R.style.Theme_Material), anchor)
-    val items = listOf<Pair<String, () -> Unit>>(
-      "New tab" to { newTab(false, home) },
-      "New private tab" to { newTab(true, home) },
-      "Tabs (${tabs.size})" to { showTabs() },
-      "Close this tab" to { cur?.let { close(it) } },
-      (if (desktop) "Desktop site  ✓" else "Desktop site") to { toggleDesktop() },
-      "Share link" to {
+    val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+    val sheet = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; background = round("#15132B", 28); setPadding(dp(10), dp(16), dp(10), dp(10))
+    }
+    val items = listOf<Triple<String, String, () -> Unit>>(
+      Triple("+", "New tab", { newTab(false, home) }),
+      Triple("X", "Private", { newTab(true, home) }),
+      Triple("\u25A6", "Tabs ${tabs.size}", { showTabs() }),
+      Triple("\u2715", "Close tab", { cur?.let { close(it) } }),
+      Triple("\u25AD", if (desktop) "Desktop ON" else "Desktop", { toggleDesktop() }),
+      Triple("\u2197", "Share", {
         cur?.url?.takeIf { !it.startsWith(home) }?.let {
           startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), "Share"))
         }
-      },
-      "Settings" to { showSettings() }
+      }),
+      Triple("\u2699", "Settings", { showSettings() })
     )
-    items.forEachIndexed { i, x -> m.menu.add(0, i, i, x.first) }
-    m.setOnMenuItemClickListener { items[it.itemId].second(); true }
-    m.show()
+    items.chunked(3).forEach { three ->
+      val row = LinearLayout(this)
+      three.forEach { (sym, name, act) ->
+        val cell = LinearLayout(this).apply {
+          orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = round("#221F45", 20)
+          setOnClickListener { d.dismiss(); act() }
+          addView(label(sym, 24f, "#A895FF").apply { gravity = Gravity.CENTER })
+          addView(label(name, 12f).apply { gravity = Gravity.CENTER })
+        }
+        row.addView(cell, LinearLayout.LayoutParams(0, dp(84), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+      }
+      repeat(3 - three.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(5), 0, dp(5), 0) }) }
+      sheet.addView(row)
+    }
+    d.setContentView(sheet)
+    d.window?.apply {
+      setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM)
+    }
+    d.show()
+    d.window?.setLayout(-1, -2)
   }
 
   private fun load(input: String) {
@@ -139,10 +159,10 @@ class MainActivity : Activity() {
       }
     }
     s.mediaSessionDelegate = object : MediaSession.Delegate {
-      override fun onPlay(session: GeckoSession, mediaSession: MediaSession) { tab.playing = true; updateService() }
-      override fun onPause(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
-      override fun onStop(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
-      override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
+      override fun onPlay(session: GeckoSession, mediaSession: MediaSession) { tab.media = mediaSession; tab.playing = true; updateService() }
+      override fun onPause(session: GeckoSession, mediaSession: MediaSession) { tab.media = mediaSession; tab.playing = false; updateService() }
+      override fun onStop(session: GeckoSession, mediaSession: MediaSession) { tab.media = null; tab.playing = false; updateService() }
+      override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { tab.media = null; tab.playing = false; updateService() }
     }
     s.progressDelegate = object : GeckoSession.ProgressDelegate {
       override fun onProgressChange(session: GeckoSession, p: Int) {
@@ -170,7 +190,7 @@ class MainActivity : Activity() {
   }
 
   private fun newTab(private: Boolean, url: String) { val t = Tab(private, if (private && url == home) "$home#p" else url); tabs.add(t); select(t) }
-  private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; t.playing = false; recent.remove(t); updateService() }
+  private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; t.playing = false; t.media = null; recent.remove(t); updateService() }
 
   private fun select(t: Tab) {
     cur?.takeIf { !it.playing }?.session?.setActive(false)
@@ -193,10 +213,12 @@ class MainActivity : Activity() {
 
   private fun updateService() {
     val i = Intent(this, PlayService::class.java)
-    if (tabs.any { it.playing }) {
-      if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
-      try { startForegroundService(i) } catch (e: Exception) { }
-    } else stopService(i)
+    val t = tabs.firstOrNull { it.playing } ?: tabs.firstOrNull { it.media != null }
+    if (t == null) { stopService(i); return }
+    PlayService.media = t.media
+    PlayService.playing = t.playing
+    PlayService.title = if (t.private) "Media" else t.title.ifEmpty { "Media" }
+    try { startForegroundService(i) } catch (e: Exception) { }
   }
 
   private fun label(text: String, size: Float, color: String = "#FFFFFF") = TextView(this).apply {
@@ -270,7 +292,7 @@ class MainActivity : Activity() {
   private fun showSettings() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.3\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.4\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }

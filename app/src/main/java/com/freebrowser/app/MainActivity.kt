@@ -28,7 +28,7 @@ class MainActivity : Activity() {
   private lateinit var count: Button
   private var ublock = "install ho raha hai / nahi hua"
   private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
-  private val home = "https://duckduckgo.com/"
+  private val home = "resource://android/assets/home.html"
   private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
   override fun onCreate(state: Bundle?) {
@@ -59,14 +59,14 @@ class MainActivity : Activity() {
   private fun buildUi() {
     view = GeckoView(this)
     bar = EditText(this).apply {
-      setSingleLine(); hint = "Search ya address"; imeOptions = EditorInfo.IME_ACTION_GO; setSelectAllOnFocus(true)
+      setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setSingleLine(); hint = "Search ya address"; imeOptions = EditorInfo.IME_ACTION_GO; setSelectAllOnFocus(true)
       setOnEditorActionListener { _, _, _ -> load(text.toString()); clearFocus(); true }
     }
     progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
     count = btn("1", Color.parseColor("#00897B")) { showTabs() }
     drawer = DrawerLayout(this)
     val top = LinearLayout(this).apply {
-      gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.parseColor("#EDE7F6")); setPadding(dp(6), dp(4), dp(6), dp(4))
+      gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.parseColor("#1A1830")); setPadding(dp(6), dp(4), dp(6), dp(4))
       addView(btn("☰", Color.parseColor("#5B2BE0")) { drawer.openDrawer(Gravity.START) }, dp(48), dp(44))
       addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
       addView(count, dp(48), dp(44))
@@ -75,14 +75,14 @@ class MainActivity : Activity() {
       orientation = LinearLayout.VERTICAL
       addView(top)
       addView(LinearLayout(this@MainActivity).apply {
-        setBackgroundColor(Color.parseColor("#EDE7F6"))
+        setBackgroundColor(Color.parseColor("#1A1830"))
         listOf<Pair<String, () -> Unit>>(
           "←" to { cur?.session?.goBack() }, "→" to { cur?.session?.goForward() },
           "⟳" to { cur?.session?.reload() }, "⌂" to { load(home) },
-          "+" to { newTab(false, home) }, "🕶" to { newTab(true, home) }
+          "+" to { newTab(false, home) }, "🕶" to { newTab(true, home) }, "🖥" to { toggleDesktop() }
         ).forEach { (t, a) ->
           addView(btn(t, Color.parseColor("#5B2BE0")) { a() },
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), 0, dp(3), dp(4)) })
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), 0, dp(2), dp(4)) })
         }
       })
       addView(progress, -1, dp(3)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -95,6 +95,7 @@ class MainActivity : Activity() {
       Triple("⌂ Home", "#00897B", { load(home) }),
       Triple("+ Naya tab", "#F4511E", { newTab(false, home) }),
       Triple("🕶 Private tab", "#424242", { newTab(true, home) }),
+      Triple("🖥 Desktop mode", "#1565C0", { toggleDesktop() }),
       Triple("▦ Sabhi tabs", "#8E24AA", { showTabs() }),
       Triple("⚙ Settings", "#6D4C41", { showSettings() })
     ).forEach { (t, c, a) ->
@@ -111,19 +112,20 @@ class MainActivity : Activity() {
     val s = input.trim()
     if (s.isEmpty()) return
     val url = when {
-      s.startsWith("https://") || s.startsWith("http://") -> s
+      s == home || s.startsWith("https://") || s.startsWith("http://") -> s
       !s.contains(' ') && s.contains('.') && !s.contains(':') -> "https://$s"
-      else -> home + "?q=" + Uri.encode(s)
+      else -> "https://duckduckgo.com/?q=" + Uri.encode(s)
     }
     cur?.session?.loadUri(url)
   }
 
   private fun makeSession(tab: Tab): GeckoSession {
     val s = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(tab.private).useTrackingProtection(true).build())
+    applyMode(s)
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
         tab.url = url ?: return
-        if (tab == cur) bar.setText(url)
+        if (tab == cur) bar.setText(if (url == home) "" else url)
       }
       override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { tab.canBack = canGoBack }
       override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
@@ -146,6 +148,18 @@ class MainActivity : Activity() {
     return s
   }
 
+  private val desktop get() = prefs.getBoolean("desktop", false)
+  private fun applyMode(s: GeckoSession) {
+    s.settings.userAgentMode = if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+    s.settings.viewportMode = if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+  }
+  private fun toggleDesktop() {
+    prefs.edit().putBoolean("desktop", !desktop).apply()
+    tabs.forEach { t -> t.session?.let { applyMode(it) } }
+    cur?.session?.reload()
+    Toast.makeText(this, if (desktop) "Desktop mode ON" else "Desktop mode OFF", Toast.LENGTH_SHORT).show()
+  }
+
   private fun newTab(private: Boolean, url: String) { val t = Tab(private, url); tabs.add(t); select(t) }
   private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; recent.remove(t) }
 
@@ -156,7 +170,7 @@ class MainActivity : Activity() {
     val s = t.session ?: makeSession(t).also { t.session = it }
     if (!s.isOpen) { s.open(runtime); s.loadUri(t.url) }
     view.setSession(s); s.setActive(true)
-    bar.setText(t.url); count.text = tabs.size.toString()
+    bar.setText(if (t.url == home) "" else t.url); count.text = tabs.size.toString()
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
     while (recent.size > 3) drop(recent.first())
@@ -202,7 +216,7 @@ class MainActivity : Activity() {
   private fun showSettings() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.0\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.1\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }

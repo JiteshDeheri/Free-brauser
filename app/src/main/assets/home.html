@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SutraWeb</title>
+<style>
+body{margin:0;min-height:100vh;background:radial-gradient(120% 50% at 80% 100%,#3a1fd1,transparent 70%),#0b0a1c;color:#fff;font-family:sans-serif;text-align:center}
+#t{font-size:44px;font-weight:700;padding-top:28px}#d{color:#aaa}
+svg{width:170px;margin:18px}
+form{display:flex;margin:0 18px;border:1px solid #6a4cff;border-radius:40px;padding:6px}
+input{flex:1;min-width:0;background:none;border:0;color:#fff;font-size:17px;padding:8px 14px;outline:0}
+button{border:0;border-radius:30px;background:#5b3cff;color:#fff;font-size:20px;padding:6px 18px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:30px 24px}
+a{color:#ddd;text-decoration:none;font-size:13px}
+b{display:block;width:60px;height:60px;line-height:60px;margin:0 auto 6px;border-radius:18px;background:#1c1a35;font-size:26px}
+</style>
+<div id="t"></div><div id="d"></div>
+<svg viewBox="0 0 200 160"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#4f7bff"/><stop offset="1" stop-color="#4a10c8"/></linearGradient></defs>
+<circle cx="100" cy="80" r="62" fill="url(#g)"/><ellipse cx="100" cy="85" rx="94" ry="22" fill="none" stroke="#a46bff" stroke-width="7" transform="rotate(-20 100 85)"/></svg>
+<form action="https://duckduckgo.com/"><input name="q" placeholder="Search the web..." required><button>→</button></form>
+<nav>
+<a href="https://m.youtube.com"><b style="color:#f44">▶</b>YouTube</a>
+<a href="https://www.google.com"><b>G</b>Google</a>
+<a href="https://discord.com/app"><b style="color:#8a9bff">D</b>Discord</a>
+<a href="https://github.com"><b>GH</b>GitHub</a>
+<a href="https://chatgpt.com"><b>C</b>ChatGPT</a>
+</nav>
+<script>
+function tick(){let n=new Date();t.textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});d.textContent=n.toDateString()}
+tick();setInterval(tick,1000)
+</script>

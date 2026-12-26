@@ -12,7 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 import org.mozilla.geckoview.*
 
-class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null }
+class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null; var pending = false; var full = false }
 
 class SafeView(c: android.content.Context) : GeckoView(c) {
   var incognito = false
@@ -29,6 +29,7 @@ class MainActivity : Activity() {
   private val tabs = mutableListOf<Tab>()
   private val recent = mutableListOf<Tab>()
   private var cur: Tab? = null
+  private val extras by lazy { Extras(this) { load(it) } }
   private lateinit var view: GeckoView
   private lateinit var bar: EditText
   private lateinit var progress: ProgressBar
@@ -42,7 +43,7 @@ class MainActivity : Activity() {
     super.onCreate(state)
     if (rt == null) {
       val cb = ContentBlocking.Settings.Builder()
-        .antiTracking(ContentBlocking.AntiTracking.STRICT)
+        .antiTracking(if (prefs.getBoolean("strict", false)) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
         .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
         .safeBrowsing(if (prefs.getBoolean("safe", false)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE)
         .build()
@@ -95,6 +96,7 @@ class MainActivity : Activity() {
       addView(count, dp(26), dp(26))
       addView(icon(R.drawable.ic_more) { showMenu(it) }, dp(34), dp(38))
     }
+    topBar = top; paintBar()
     setContentView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0A1C"))
       addView(top); addView(View(this@MainActivity).apply { setBackgroundColor(Color.parseColor("#2FD8FF")) }, -1, dp(1)); addView(progress, -1, dp(2)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -109,7 +111,7 @@ class MainActivity : Activity() {
     val items = listOf<Triple<String, String, () -> Unit>>(
       Triple("+", "New tab", { newTab(false, home) }),
       Triple("X", "Private", { newTab(true, home) }),
-      Triple("\u25A6", "Tabs ${tabs.size}", { showTabs() }),
+      Triple("\u25A6", "Tabs ${tabs.count { it.private == cur?.private }}", { showTabs() }),
       Triple("\u2715", "Close tab", { cur?.let { close(it) } }),
       Triple("\u25AD", if (desktop) "Desktop ON" else "Desktop", { toggleDesktop() }),
       Triple("\u2197", "Share", {
@@ -121,6 +123,13 @@ class MainActivity : Activity() {
         prefs.edit().putBoolean("keys", !safeKeys).apply(); applyKeyboard()
         Toast.makeText(this, if (safeKeys) "Incognito keyboard: sabhi tabs" else "Incognito keyboard: sirf private", Toast.LENGTH_SHORT).show()
       }),
+      Triple("\u2606", "Add mark", {
+        cur?.takeIf { it.url.startsWith("http") }?.let { extras.add("marks", it.title, it.url); toast("Bookmark ho gaya") }
+      }),
+      Triple("\u2605", "Bookmarks", { extras.show("marks", "Bookmarks") }),
+      Triple("\u29D6", "History", { extras.show("hist", "History") }),
+      Triple("\u2913", "Downloads", { extras.show("downloads", "Downloads") }),
+      Triple("\u26BF", "Passwords", { openVault() }),
       Triple("\u2699", "Settings", { showSettings() })
     )
     items.chunked(3).forEach { three ->
@@ -151,7 +160,7 @@ class MainActivity : Activity() {
     val url = when {
       s == home || s.startsWith("https://") || s.startsWith("http://") -> s
       !s.contains(' ') && s.contains('.') && !s.contains(':') -> "https://$s"
-      else -> "https://duckduckgo.com/?q=" + Uri.encode(s)
+      else -> engines[prefs.getInt("engine", 0)].second + Uri.encode(s)
     }
     cur?.session?.loadUri(if (url == home && cur?.private == true) "$home#p" else url)
   }
@@ -161,13 +170,20 @@ class MainActivity : Activity() {
     applyMode(s)
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-        tab.url = url ?: return
+        if (url == null || url.startsWith("data:")) return
+        tab.url = url; tab.pending = false
         if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
+      }
+      override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+        val u = android.text.TextUtils.htmlEncode(uri ?: "")
+        val page = "<meta name=viewport content='width=device-width'><body style='background:#0B0A1C;color:#fff;font-family:sans-serif;padding:30px'><h2>Page nahi khula</h2><p>$u</p><p>Error code: ${error.code}</p>" +
+          (if (u.startsWith("http")) "<p><a style='color:#2FD8FF' href='$u'>Dobara koshish</a></p>" else "")
+        return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(page))
       }
       override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { tab.canBack = canGoBack }
       override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
         val t = Tab(tab.private, uri); val child = makeSession(t)
-        t.session = child; tabs.add(t)
+        t.session = child; t.pending = true; tabs.add(t)
         view.post { select(t) }
         return GeckoResult.fromValue(child)
       }
@@ -178,13 +194,20 @@ class MainActivity : Activity() {
       override fun onStop(session: GeckoSession, mediaSession: MediaSession) { tab.media = null; tab.playing = false; updateService() }
       override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { tab.media = null; tab.playing = false; updateService() }
     }
+    s.promptDelegate = prompts
     s.progressDelegate = object : GeckoSession.ProgressDelegate {
+      override fun onPageStop(session: GeckoSession, success: Boolean) {
+        if (success && !tab.private && tab.url.startsWith("http")) extras.add("hist", tab.title, tab.url)
+      }
       override fun onProgressChange(session: GeckoSession, p: Int) {
         if (tab == cur) { progress.progress = p; progress.visibility = if (p < 100) View.VISIBLE else View.INVISIBLE }
       }
     }
     s.contentDelegate = object : GeckoSession.ContentDelegate {
       override fun onTitleChange(session: GeckoSession, title: String?) { tab.title = title ?: "" }
+      override fun onExternalResponse(session: GeckoSession, response: WebResponse) { extras.download(response, tab.private) }
+      override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) { tab.full = fullScreen; if (tab == cur) fullScreen(fullScreen) }
+      override fun onCloseRequest(session: GeckoSession) { close(tab) }
       override fun onCrash(session: GeckoSession) { drop(tab); if (tab == cur) { cur = null; select(tab) } }
       override fun onKill(session: GeckoSession) { onCrash(session) }
     }
@@ -219,9 +242,9 @@ class MainActivity : Activity() {
     view.releaseSession()
     cur = t
     val s = t.session ?: makeSession(t).also { t.session = it }
-    if (!s.isOpen) { s.open(runtime); s.loadUri(t.url) }
-    view.setSession(s); s.setActive(true); applyKeyboard()
-    bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.size.toString()
+    if (!s.isOpen && !t.pending) { s.open(runtime); s.loadUri(t.url) }
+    view.setSession(s); s.setActive(true); applyKeyboard(); fullScreen(t.full)
+    bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.count { it.private == cur?.private }.toString()
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
     while (recent.size > 3) drop(recent.firstOrNull { !it.playing && it != t } ?: break)
@@ -230,7 +253,85 @@ class MainActivity : Activity() {
   private fun close(t: Tab) {
     if (t == cur) { view.releaseSession(); cur = null }
     drop(t); tabs.remove(t)
-    if (tabs.isEmpty()) newTab(false, home) else if (cur == null) select(tabs.last()) else count.text = tabs.size.toString()
+    if (tabs.isEmpty()) newTab(false, home) else if (cur == null) select(tabs.last()) else count.text = tabs.count { it.private == cur?.private }.toString()
+  }
+
+  private val engines = listOf("DuckDuckGo" to "https://duckduckgo.com/?q=", "Brave" to "https://search.brave.com/search?q=",
+    "Google" to "https://www.google.com/search?q=", "Bing" to "https://www.bing.com/search?q=")
+  private val themes = listOf("Neon" to "#241A5E", "Green" to "#0F4A38", "Red" to "#5A1830", "Black" to "#111111")
+  private lateinit var topBar: View
+  private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+  private fun paintBar() {
+    val mid = Color.parseColor(themes[prefs.getInt("theme", 0)].second)
+    topBar.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#0B0A1C"), mid, Color.parseColor("#0B0A1C")))
+  }
+
+  private fun openVault() {
+    val lock = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Passwords", "Phone ka lock kholo")
+    if (lock == null) toast("Pehle phone mein screen lock lagao") else startActivityForResult(lock, 7)
+  }
+  override fun onActivityResult(code: Int, result: Int, data: Intent?) { if (code == 7 && result == RESULT_OK) extras.vault() }
+
+  private fun fullScreen(on: Boolean) {
+    val root = view.parent as LinearLayout
+    for (i in 0 until root.childCount) root.getChildAt(i).let { if (it != view) it.visibility = if (on) View.GONE else View.VISIBLE }
+    if (!on) progress.visibility = View.INVISIBLE
+    window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+    requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+  }
+
+  private val prompts = object : GeckoSession.PromptDelegate {
+    override fun onAlertPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.AlertPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "").setPositiveButton("OK", null)
+        .setOnDismissListener { res.complete(prompt.dismiss()) }.show()
+      return res
+    }
+    override fun onButtonPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ButtonPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      var yes = false
+      AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "")
+        .setPositiveButton("OK") { _, _ -> yes = true }.setNegativeButton("Cancel", null)
+        .setOnDismissListener {
+          res.complete(prompt.confirm(if (yes) GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE else GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+        }.show()
+      return res
+    }
+    override fun onChoicePrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ChoicePrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+      if (prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE) return null
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      val list = prompt.choices.flatMap { c -> c.items?.toList() ?: listOf(c) }.filter { !it.separator && !it.disabled }
+      var picked = -1
+      AlertDialog.Builder(this@MainActivity).setItems(list.map { it.label }.toTypedArray()) { _, i -> picked = i }
+        .setOnDismissListener { res.complete(if (picked >= 0) prompt.confirm(list[picked]) else prompt.dismiss()) }.show()
+      return res
+    }
+  }
+
+  private fun pick(title: String, names: List<String>, key: String, after: () -> Unit) {
+    AlertDialog.Builder(this).setTitle(title)
+      .setSingleChoiceItems(names.toTypedArray(), prefs.getInt(key, 0)) { d, i -> prefs.edit().putInt(key, i).apply(); d.dismiss(); after() }
+      .show()
+  }
+
+  private fun showSettings() {
+    val items = arrayOf("Search engine: ${engines[prefs.getInt("engine", 0)].first}", "Theme colour: ${themes[prefs.getInt("theme", 0)].first}",
+      "Password autofill chunein", "History saaf karo", "Cookies aur cache saaf karo", "Downloads", "About aur Safe Browsing", "Strict tracking: " + (if (prefs.getBoolean("strict", false)) "ON" else "OFF"))
+    AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Settings").setItems(items) { _, i ->
+      when (i) {
+        0 -> pick("Search engine", engines.map { it.first }, "engine") { toast("Ho gaya") }
+        1 -> pick("Theme colour", themes.map { it.first }, "theme") { paintBar() }
+        2 -> try {
+          startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName")))
+        } catch (e: Exception) { toast("Phone Settings mein Autofill service chunein") }
+        3 -> { extras.clear("hist"); toast("History saaf") }
+        4 -> { runtime.storageController.clearData(StorageController.ClearFlags.ALL); toast("Data saaf") }
+        5 -> extras.show("downloads", "Downloads")
+        6 -> showAbout()
+        else -> { prefs.edit().putBoolean("strict", !prefs.getBoolean("strict", false)).apply(); toast("App restart ke baad lagega") }
+      }
+    }.show()
   }
 
   private fun updateService() {
@@ -311,10 +412,10 @@ class MainActivity : Activity() {
     }
   }
 
-  private fun showSettings() {
+  private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.5\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.6\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: ${if (prefs.getBoolean("strict", false)) "Strict" else "Standard"}\nSearch: ${engines[prefs.getInt("engine", 0)].first}\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }
@@ -325,6 +426,7 @@ class MainActivity : Activity() {
   override fun onBackPressed() {
     val t = cur
     when {
+      t?.full == true -> t.session?.exitFullScreen()
       t?.canBack == true -> t.session?.goBack()
       tabs.any { it.playing } -> moveTaskToBack(true)
       tabs.size > 1 && t != null -> close(t)

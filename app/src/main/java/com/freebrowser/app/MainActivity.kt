@@ -13,7 +13,7 @@ import android.widget.*
 import android.view.ContextThemeWrapper
 import org.mozilla.geckoview.*
 
-class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false }
+class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false }
 
 class MainActivity : Activity() {
   companion object { private var rt: GeckoRuntime? = null }
@@ -100,7 +100,7 @@ class MainActivity : Activity() {
       "Close this tab" to { cur?.let { close(it) } },
       (if (desktop) "Desktop site  ✓" else "Desktop site") to { toggleDesktop() },
       "Share link" to {
-        cur?.url?.takeIf { it != home }?.let {
+        cur?.url?.takeIf { !it.startsWith(home) }?.let {
           startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), "Share"))
         }
       },
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
       !s.contains(' ') && s.contains('.') && !s.contains(':') -> "https://$s"
       else -> "https://duckduckgo.com/?q=" + Uri.encode(s)
     }
-    cur?.session?.loadUri(url)
+    cur?.session?.loadUri(if (url == home && cur?.private == true) "$home#p" else url)
   }
 
   private fun makeSession(tab: Tab): GeckoSession {
@@ -128,7 +128,7 @@ class MainActivity : Activity() {
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
         tab.url = url ?: return
-        if (tab == cur) bar.setText(if (url == home) "" else url)
+        if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
       }
       override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { tab.canBack = canGoBack }
       override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
@@ -137,6 +137,12 @@ class MainActivity : Activity() {
         view.post { select(t) }
         return GeckoResult.fromValue(child)
       }
+    }
+    s.mediaSessionDelegate = object : MediaSession.Delegate {
+      override fun onPlay(session: GeckoSession, mediaSession: MediaSession) { tab.playing = true; updateService() }
+      override fun onPause(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
+      override fun onStop(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
+      override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { tab.playing = false; updateService() }
     }
     s.progressDelegate = object : GeckoSession.ProgressDelegate {
       override fun onProgressChange(session: GeckoSession, p: Int) {
@@ -163,20 +169,20 @@ class MainActivity : Activity() {
     Toast.makeText(this, if (desktop) "Desktop mode ON" else "Desktop mode OFF", Toast.LENGTH_SHORT).show()
   }
 
-  private fun newTab(private: Boolean, url: String) { val t = Tab(private, url); tabs.add(t); select(t) }
-  private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; recent.remove(t) }
+  private fun newTab(private: Boolean, url: String) { val t = Tab(private, if (private && url == home) "$home#p" else url); tabs.add(t); select(t) }
+  private fun drop(t: Tab) { t.session?.close(); t.session = null; t.canBack = false; t.playing = false; recent.remove(t); updateService() }
 
   private fun select(t: Tab) {
-    cur?.session?.setActive(false)
+    cur?.takeIf { !it.playing }?.session?.setActive(false)
     view.releaseSession()
     cur = t
     val s = t.session ?: makeSession(t).also { t.session = it }
     if (!s.isOpen) { s.open(runtime); s.loadUri(t.url) }
     view.setSession(s); s.setActive(true)
-    bar.setText(if (t.url == home) "" else t.url); count.text = tabs.size.toString()
+    bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.size.toString()
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
-    while (recent.size > 3) drop(recent.first())
+    while (recent.size > 3) drop(recent.firstOrNull { !it.playing && it != t } ?: break)
   }
 
   private fun close(t: Tab) {
@@ -185,14 +191,59 @@ class MainActivity : Activity() {
     if (tabs.isEmpty()) newTab(false, home) else if (cur == null) select(tabs.last()) else count.text = tabs.size.toString()
   }
 
+  private fun updateService() {
+    val i = Intent(this, PlayService::class.java)
+    if (tabs.any { it.playing }) {
+      if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+      try { startForegroundService(i) } catch (e: Exception) { }
+    } else stopService(i)
+  }
+
+  private fun label(text: String, size: Float, color: String = "#FFFFFF") = TextView(this).apply {
+    this.text = text; textSize = size; setTextColor(Color.parseColor(color)); maxLines = 2
+    ellipsize = android.text.TextUtils.TruncateAt.END
+  }
+
   private fun showTabs() {
-    val names = tabs.map { (if (it.private) "🕶 " else "") + it.title.ifEmpty { it.url } }.toTypedArray()
-    AlertDialog.Builder(this).setTitle("Tabs (${tabs.size})")
-      .setItems(names) { _, i -> select(tabs[i]) }
-      .setPositiveButton("Naya") { _, _ -> newTab(false, home) }
-      .setNegativeButton("Current band") { _, _ -> cur?.let { close(it) } }
-      .setNeutralButton("Private band") { _, _ -> tabs.filter { it.private }.forEach { close(it) } }
-      .show()
+    val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+    var private = cur?.private == true
+    fun draw() {
+      val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0A1C")); setPadding(dp(10), dp(12), dp(10), dp(10)) }
+      val head = LinearLayout(this)
+      listOf(false to "Normal", true to "Private").forEach { (p, name) ->
+        head.addView(label("$name  ${tabs.count { it.private == p }}", 15f).apply {
+          gravity = Gravity.CENTER; background = round(if (p == private) "#4A34E0" else "#1F1D36", 22)
+          setOnClickListener { private = p; draw() }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(4), 0, dp(4), dp(10)) })
+      }
+      root.addView(head)
+      val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+      tabs.filter { it.private == private }.chunked(2).forEach { pair ->
+        val row = LinearLayout(this)
+        pair.forEach { t ->
+          val home0 = t.url.startsWith(home)
+          val host = if (home0) "SutraWeb" else Uri.parse(t.url).host ?: ""
+          val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(4), dp(6), dp(10))
+            background = round(if (t == cur) "#2A2360" else "#17162C", 18)
+            setOnClickListener { d.dismiss(); select(t) }
+          }
+          card.addView(label("\u2715", 18f, "#C9C5F5").apply { gravity = Gravity.END; setPadding(dp(12), dp(4), dp(4), 0); setOnClickListener { close(t); draw() } })
+          card.addView(label(if (t.private) "X" else host.removePrefix("www.").take(1).uppercase(), 34f, "#8F7BFF").apply { gravity = Gravity.CENTER }, -1, dp(72))
+          card.addView(label((if (t.playing) "\u266A " else "") + if (home0) "New tab" else t.title.ifEmpty { host }, 13f))
+          card.addView(label(host, 11f, "#8F8BB0"))
+          row.addView(card, LinearLayout.LayoutParams(0, dp(172), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }
+        if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        grid.addView(row)
+      }
+      root.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f))
+      root.addView(label(if (private) "+  New private tab" else "+  New tab", 16f).apply {
+        gravity = Gravity.CENTER; background = round("#4A34E0", 24); setOnClickListener { d.dismiss(); newTab(private, home) }
+      }, -1, dp(48))
+      d.setContentView(root)
+    }
+    draw(); d.show()
   }
 
   private fun setupUblock() {
@@ -219,7 +270,7 @@ class MainActivity : Activity() {
   private fun showSettings() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.2\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.3\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }
@@ -231,6 +282,7 @@ class MainActivity : Activity() {
     val t = cur
     when {
       t?.canBack == true -> t.session?.goBack()
+      tabs.any { it.playing } -> moveTaskToBack(true)
       tabs.size > 1 && t != null -> close(t)
       else -> super.onBackPressed()
     }

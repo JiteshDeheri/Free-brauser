@@ -73,7 +73,19 @@ class MainActivity : Activity() {
     }
     val main = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      addView(top); addView(progress, -1, dp(3)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+      addView(top)
+      addView(LinearLayout(this@MainActivity).apply {
+        setBackgroundColor(Color.parseColor("#EDE7F6"))
+        listOf<Pair<String, () -> Unit>>(
+          "←" to { cur?.session?.goBack() }, "→" to { cur?.session?.goForward() },
+          "⟳" to { cur?.session?.reload() }, "⌂" to { load(home) },
+          "+" to { newTab(false, home) }, "🕶" to { newTab(true, home) }
+        ).forEach { (t, a) ->
+          addView(btn(t, Color.parseColor("#5B2BE0")) { a() },
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), 0, dp(3), dp(4)) })
+        }
+      })
+      addView(progress, -1, dp(3)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
     }
     val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16)) }
     listOf<Triple<String, String, () -> Unit>>(

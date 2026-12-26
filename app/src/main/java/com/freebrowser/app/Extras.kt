@@ -108,6 +108,25 @@ class Extras(private val a: Activity, private val open: (String) -> Unit) {
     val data = c.doFinal(JSONArray(l.map { JSONArray(listOf(it.first, it.second)) }).toString().toByteArray())
     p.edit().putString("vault", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(data, Base64.NO_WRAP)).apply()
   }
+  // autofill: sirf usi site ka password, milta-julta naam nahi chalega
+  fun logins(domain: String): List<Triple<String, String, String>> = try {
+    readVault().mapNotNull { (name, body) ->
+      val site = name.substringBeforeLast(" (").trim()
+      val origin = if (site.contains("://")) site else "https://$site"
+      val host = Uri.parse(origin).host ?: return@mapNotNull null
+      if (host != domain && !host.endsWith(".$domain")) null
+      else Triple(origin, body.substringAfter("Username: ").substringBefore('\n'), body.substringAfter("\nPassword: "))
+    }
+  } catch (e: Exception) { emptyList() }
+
+  fun saveLogin(origin: String, user: String, pass: String) {
+    try {
+      val name = "$origin ($user)"
+      val l = readVault().filter { it.first != name }.toMutableList()
+      l.add(0, name to "Username: $user\nPassword: $pass"); writeVault(l)
+    } catch (e: Exception) { toast("Password save nahi hua") }
+  }
+
   fun vault() {
     val l = try { readVault() } catch (e: Exception) { toast("Password vault khul nahi paya"); return }
     val rows = l.mapIndexed { i, x -> "\uD83D\uDD11  ${x.first}" to { entry(l, i) } }

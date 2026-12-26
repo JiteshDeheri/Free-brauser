@@ -60,8 +60,34 @@ class MainActivity : Activity() {
     buildUi()
     setupUblock()
     runtime.webExtensionController.ensureBuiltIn("resource://android/assets/bg/", "bg@sutraweb")
-    newTab(false, safe(intent?.data) ?: home)
+    runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
+      override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> = GeckoResult.fromValue(
+        extras.logins(domain).map { (o, u, p) -> Autocomplete.LoginEntry.Builder().origin(o).formActionOrigin(o).username(u).password(p).build() }.toTypedArray())
+      override fun onLoginSave(login: Autocomplete.LoginEntry) { extras.saveLogin(login.origin, login.username, login.password) }
+    }
+    val link = safe(intent?.data)
+    restoreTabs()
+    if (link != null) newTab(false, link) else if (tabs.isEmpty()) newTab(false, home)
   }
+
+  // sirf normal tabs yaad rakhte hain, private kabhi nahi
+  private var restored = false
+  private fun saveTabs() {
+    if (!restored) return
+    val normal = tabs.filter { !it.private }
+    val j = org.json.JSONArray(normal.map { org.json.JSONArray(listOf(if (it.url.startsWith(home)) "home" else it.url, it.title)) })
+    prefs.edit().putString("tabs", j.toString()).putInt("tabi", normal.indexOf(cur)).apply()
+  }
+  private fun restoreTabs() {
+    val j = org.json.JSONArray(prefs.getString("tabs", "[]"))
+    for (i in 0 until j.length()) {
+      val u = j.getJSONArray(i).getString(0)
+      tabs.add(Tab(false, if (u == "home") homeUrl(false) else u).also { it.title = j.getJSONArray(i).getString(1) })
+    }
+    restored = true
+    if (tabs.isNotEmpty()) select(tabs.getOrElse(prefs.getInt("tabi", 0)) { tabs.last() })
+  }
+  override fun onStop() { saveTabs(); super.onStop() }
 
   private fun safe(u: Uri?) = u?.takeIf { it.scheme == "http" || it.scheme == "https" }?.toString()
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); safe(i.data)?.let { newTab(false, it) } }
@@ -187,7 +213,7 @@ class MainActivity : Activity() {
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
         if (url == null || url.startsWith("data:")) return
-        tab.url = url; tab.pending = false; tab.y = 0
+        tab.url = url; tab.pending = false; tab.y = 0; saveTabs()
         if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
       }
       override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
@@ -268,11 +294,12 @@ class MainActivity : Activity() {
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
     while (recent.size > 3) drop(recent.firstOrNull { !it.playing && it != t } ?: break)
+    saveTabs()
   }
 
   private fun close(t: Tab) {
     if (t == cur) { view.releaseSession(); cur = null }
-    drop(t); tabs.remove(t)
+    drop(t); tabs.remove(t); saveTabs()
     if (tabs.isEmpty()) newTab(false, home) else if (cur == null) select(tabs.last()) else count.text = tabs.count { it.private == cur?.private }.toString()
   }
 
@@ -314,6 +341,24 @@ class MainActivity : Activity() {
       var yes = false
       neon("Site puchh rahi hai", prompt.message ?: "", buttons = listOf("Cancel" to {}, "OK" to { yes = true }), onClose = {
         window.decorView.post { res.complete(prompt.confirm(if (yes) GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE else GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE)) }
+      })
+      return res
+    }
+    override fun onLoginSave(session: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      val option = request.options[0]
+      var yes = false
+      neon("Password save karein?", "${option.value.origin}\n${option.value.username}", secure = true,
+        buttons = listOf("Nahi" to {}, "Save" to { yes = true }), onClose = {
+          window.decorView.post { res.complete(if (yes) request.confirm(option) else request.dismiss()) }
+        })
+      return res
+    }
+    override fun onLoginSelect(session: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      var picked: Autocomplete.LoginSelectOption? = null
+      neon("Login chunein", items = request.options.map { o -> o.value.username to { picked = o } }, secure = true, onClose = {
+        window.decorView.post { val p = picked; res.complete(if (p != null) request.confirm(p) else request.dismiss()) }
       })
       return res
     }
@@ -486,7 +531,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.9", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.10", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

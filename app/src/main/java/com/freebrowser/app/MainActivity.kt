@@ -14,6 +14,15 @@ import org.mozilla.geckoview.*
 
 class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null }
 
+class SafeView(c: android.content.Context) : GeckoView(c) {
+  var incognito = false
+  override fun onCreateInputConnection(o: EditorInfo): android.view.inputmethod.InputConnection? {
+    val ic = super.onCreateInputConnection(o)
+    if (incognito) o.imeOptions = o.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    return ic
+  }
+}
+
 class MainActivity : Activity() {
   companion object { private var rt: GeckoRuntime? = null }
   private val runtime get() = rt!!
@@ -54,13 +63,14 @@ class MainActivity : Activity() {
     setOnClickListener { act(it) }
   }
   private fun round(fill: String, r: Int) = GradientDrawable().apply {
-    setColor(Color.parseColor(fill)); cornerRadius = dp(r).toFloat(); setStroke(dp(1), Color.parseColor("#5A48C8"))
+    colors = intArrayOf(Color.parseColor(fill), Color.parseColor("#0E1030")); orientation = GradientDrawable.Orientation.TL_BR
+    cornerRadius = dp(r).toFloat(); setStroke(dp(1), Color.parseColor("#2FD8FF"))
   }
 
   private fun buildUi() {
     window.statusBarColor = Color.parseColor("#0B0A1C")
     window.navigationBarColor = Color.parseColor("#0B0A1C")
-    view = GeckoView(this)
+    view = SafeView(this)
     bar = EditText(this).apply {
       setSingleLine(); hint = "Search or enter address"; textSize = 14f
       setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#8F8BB0"))
@@ -76,7 +86,7 @@ class MainActivity : Activity() {
       setOnClickListener { showTabs() }
     }
     val top = LinearLayout(this).apply {
-      gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.parseColor("#1F1D36")); setPadding(dp(2), dp(7), dp(2), dp(7))
+      gravity = Gravity.CENTER_VERTICAL; background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#0B0A1C"), Color.parseColor("#241A5E"), Color.parseColor("#0B2A45"))); setPadding(dp(2), dp(7), dp(2), dp(7))
       addView(icon(R.drawable.ic_back) { cur?.session?.goBack() }, dp(34), dp(38))
       addView(icon(R.drawable.ic_fwd) { cur?.session?.goForward() }, dp(34), dp(38))
       addView(icon(R.drawable.ic_reload) { cur?.session?.reload() }, dp(34), dp(38))
@@ -87,7 +97,7 @@ class MainActivity : Activity() {
     }
     setContentView(LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0A1C"))
-      addView(top); addView(progress, -1, dp(2)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+      addView(top); addView(View(this@MainActivity).apply { setBackgroundColor(Color.parseColor("#2FD8FF")) }, -1, dp(1)); addView(progress, -1, dp(2)); addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
     })
   }
 
@@ -106,6 +116,10 @@ class MainActivity : Activity() {
         cur?.url?.takeIf { !it.startsWith(home) }?.let {
           startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), "Share"))
         }
+      }),
+      Triple("\u2328", if (safeKeys) "Safe keys ON" else "Safe keys", {
+        prefs.edit().putBoolean("keys", !safeKeys).apply(); applyKeyboard()
+        Toast.makeText(this, if (safeKeys) "Incognito keyboard: sabhi tabs" else "Incognito keyboard: sirf private", Toast.LENGTH_SHORT).show()
       }),
       Triple("\u2699", "Settings", { showSettings() })
     )
@@ -177,6 +191,14 @@ class MainActivity : Activity() {
     return s
   }
 
+  private val safeKeys get() = prefs.getBoolean("keys", false)
+  private fun applyKeyboard() {
+    val on = safeKeys || cur?.private == true
+    (view as SafeView).incognito = on
+    bar.imeOptions = EditorInfo.IME_ACTION_GO or (if (on) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
+    val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+    imm.restartInput(view); imm.restartInput(bar)
+  }
   private val desktop get() = prefs.getBoolean("desktop", false)
   private fun applyMode(s: GeckoSession) {
     s.settings.userAgentMode = if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
@@ -198,7 +220,7 @@ class MainActivity : Activity() {
     cur = t
     val s = t.session ?: makeSession(t).also { t.session = it }
     if (!s.isOpen) { s.open(runtime); s.loadUri(t.url) }
-    view.setSession(s); s.setActive(true)
+    view.setSession(s); s.setActive(true); applyKeyboard()
     bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.size.toString()
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
@@ -292,7 +314,7 @@ class MainActivity : Activity() {
   private fun showSettings() {
     val safeOn = prefs.getBoolean("safe", false)
     AlertDialog.Builder(this).setTitle("SutraWeb Settings")
-      .setMessage("Version 1.4\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
+      .setMessage("Version 1.5\nEngine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nTracking protection: Strict\nSearch: DuckDuckGo\nTabs: ${tabs.size}\nDesktop mode: ${if (desktop) "ON" else "OFF"}\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nSafe Browsing khatarnak sites se bachata hai, par Google ki service use karta hai. Badlav app restart ke baad lagega.")
       .setPositiveButton("OK", null)
       .setNeutralButton(if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") { _, _ -> prefs.edit().putBoolean("safe", !safeOn).apply() }
       .setNegativeButton("Data saaf karo") { _, _ -> runtime.storageController.clearData(StorageController.ClearFlags.ALL) }

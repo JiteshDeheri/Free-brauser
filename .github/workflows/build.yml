@@ -12,6 +12,14 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: '9.4.1' }
+      - name: uBlock Origin APK mein daalo
+        run: |
+          curl -fsSL --retry 3 https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi -o ubo.xpi
+          mkdir -p app/src/main/assets/ubo
+          unzip -oq ubo.xpi -d app/src/main/assets/ubo
+          grep -q uBlock0@raymondhill.net app/src/main/assets/ubo/manifest.json
       - run: gradle assembleDebug > log.txt 2>&1 || { grep -A12 -E 'went wrong|^e:' log.txt; exit 1; }
+      - name: uBlock poora APK mein hai ya nahi
+        run: unzip -l app/build/outputs/apk/debug/*.apk | grep -q assets/ubo/_locales/en/messages.json
       - uses: actions/upload-artifact@v7
         with: { name: SutraWeb-APK, path: app/build/outputs/apk/debug/*.apk }

@@ -594,25 +594,17 @@ class MainActivity : Activity() {
     draw(); d.show()
   }
 
+  // uBlock APK ke andar hi hai: download ka intezaar nahi, default ON
   private fun setupUblock() {
     val c = runtime.webExtensionController
-    c.promptDelegate = object : WebExtensionController.PromptDelegate {
-      override fun onInstallPromptRequest(extension: WebExtension, permissions: Array<String>, origins: Array<String>, dataCollectionPermissions: Array<String>): GeckoResult<WebExtension.PermissionPromptResponse> {
-        val ok = extension.id == "uBlock0@raymondhill.net"
-        return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(ok, ok, false))
-      }
-    }
-    c.list().accept { list ->
-      val old = list?.firstOrNull { it.id == "uBlock0@raymondhill.net" }
-      if (old != null) {
-        ublock = "chalu, v${old.metaData.version}"
-        c.update(old).accept { n -> if (n != null) ublock = "update hua, v${n.metaData.version}" }
-      } else {
-        c.install("https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi").accept(
-          { e -> ublock = "chalu, v${e?.metaData?.version}"; cur?.session?.reload() },
-          { ublock = "install fail (internet check karke app dobara kholo)" })
-      }
-    }
+    c.ensureBuiltIn("resource://android/assets/ubo/", "uBlock0@raymondhill.net").accept(
+      { ext ->
+        if (ext != null) {
+          ublock = if (ext.metaData.enabled) "ON, v${ext.metaData.version}" else "OFF"
+          c.setAllowedInPrivateBrowsing(ext, true)
+        }
+      },
+      { ublock = "load nahi hua"; toast("uBlock load nahi hua") })
   }
 
   private fun toggleUblock() {
@@ -631,7 +623,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.14", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.15", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

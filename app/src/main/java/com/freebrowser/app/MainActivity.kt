@@ -58,6 +58,8 @@ class MainActivity : Activity() {
         .remoteDebuggingEnabled(false).consoleOutput(false).build())
     }
     buildUi()
+    // add-on process band pad jaye to use phir chalne do
+    runtime.webExtensionController.enableExtensionProcessSpawning()
     setupUblock()
     runtime.webExtensionController.ensureBuiltIn("resource://android/assets/bg/", "bg@sutraweb")
     runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
@@ -474,6 +476,7 @@ class MainActivity : Activity() {
       },
       "Strict tracking: ${if (strict) "ON" else "OFF"}" to { prefs.edit().putBoolean("strict", !strict).apply(); toast("App restart ke baad lagega") },
       "HTTPS-only: ${if (prefs.getBoolean("https", true)) "ON" else "OFF"}" to { prefs.edit().putBoolean("https", !prefs.getBoolean("https", true)).apply(); toast("App restart ke baad lagega") },
+      "uBlock Origin on/off" to { toggleUblock() },
       "History saaf karo" to { extras.clear("hist"); toast("History saaf") },
       "Cookies aur cache saaf karo" to { runtime.storageController.clearData(StorageController.ClearFlags.ALL); toast("Data saaf") },
       "About aur Safe Browsing" to { showAbout() }
@@ -612,9 +615,23 @@ class MainActivity : Activity() {
     }
   }
 
+  private fun toggleUblock() {
+    val c = runtime.webExtensionController
+    c.list().accept { list ->
+      val ext = list?.firstOrNull { it.id == "uBlock0@raymondhill.net" }
+      if (ext == null) toast("uBlock install nahi hai") else {
+        val on = ext.metaData.enabled
+        c.enableExtensionProcessSpawning()
+        val result = if (on) c.disable(ext, WebExtensionController.EnableSource.APP) else c.enable(ext, WebExtensionController.EnableSource.APP)
+        result.accept({ ublock = if (on) "OFF" else "chalu"; toast(if (on) "uBlock OFF: ads dikh sakte hain" else "uBlock ON"); cur?.session?.reload() },
+          { toast("uBlock badal nahi paya") })
+      }
+    }
+  }
+
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.13", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.14", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

@@ -24,7 +24,7 @@ class SafeView(c: android.content.Context) : GeckoView(c) {
 }
 
 class MainActivity : Activity() {
-  companion object { private var rt: GeckoRuntime? = null }
+  companion object { var rt: GeckoRuntime? = null }
   private val runtime get() = rt!!
   private val tabs = mutableListOf<Tab>()
   private val recent = mutableListOf<Tab>()
@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     runtime.webExtensionController.ensureBuiltIn("resource://android/assets/bg/", "bg@sutraweb")
     runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
       override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> = GeckoResult.fromValue(
-        extras.logins(domain).map { (o, u, p) -> Autocomplete.LoginEntry.Builder().origin(o).formActionOrigin(o).username(u).password(p).build() }.toTypedArray())
+        (if (SandboxActivity.open) emptyList() else extras.logins(domain)).map { (o, u, p) -> Autocomplete.LoginEntry.Builder().origin(o).formActionOrigin(o).username(u).password(p).build() }.toTypedArray())
       override fun onLoginSave(login: Autocomplete.LoginEntry) { extras.saveLogin(login.origin, login.username, login.password) }
     }
     val link = safe(intent?.data)
@@ -171,6 +171,7 @@ class MainActivity : Activity() {
       Triple("\u2913", "Downloads", { extras.show("downloads", "Downloads") }),
       Triple("\u26BF", "Passwords", { openVault() }),
       Triple("\u2192", "Forward", { cur?.session?.goForward(); Unit }),
+      Triple("\u25A3", "VSB sandbox", { startActivity(Intent(this, SandboxActivity::class.java)) }),
       Triple("\u2726", "Customize", { customize() }),
       Triple("\u2699", "Settings", { showSettings() })
     )
@@ -531,7 +532,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.10", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.11", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

@@ -12,6 +12,8 @@
       <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="http"/><data android:scheme="https"/></intent-filter>
     </activity>
+    <activity android:name=".SandboxActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
+        android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"/>
     <service android:name=".PlayService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
   </application>
 </manifest>

@@ -79,13 +79,17 @@ class MainActivity : Activity() {
     prefs.edit().putString("tabs", j.toString()).putInt("tabi", normal.indexOf(cur)).apply()
   }
   private fun restoreTabs() {
-    val j = org.json.JSONArray(prefs.getString("tabs", "[]"))
+    val j = try { org.json.JSONArray(prefs.getString("tabs", "[]")) } catch (e: Exception) { org.json.JSONArray() }
     for (i in 0 until j.length()) {
       val u = j.getJSONArray(i).getString(0)
       tabs.add(Tab(false, if (u == "home") homeUrl(false) else u).also { it.title = j.getJSONArray(i).getString(1) })
     }
     restored = true
     if (tabs.isNotEmpty()) select(tabs.getOrElse(prefs.getInt("tabi", 0)) { tabs.last() })
+  }
+  override fun onDestroy() {
+    if (isFinishing) { view.releaseSession(); tabs.forEach { it.session?.close() }; stopService(Intent(this, PlayService::class.java)) }
+    super.onDestroy()
   }
   override fun onStop() { saveTabs(); super.onStop() }
 
@@ -200,6 +204,7 @@ class MainActivity : Activity() {
       Triple("\u2913", "Downloads", { extras.show("downloads", "Downloads") }),
       Triple("\u26BF", "Passwords", { openVault() }),
       Triple("\u2192", "Forward", { cur?.session?.goForward(); Unit }),
+      Triple("\u2315", "Find", { findInPage() }),
       Triple("\u25A3", "VSB sandbox", { startActivity(Intent(this, SandboxActivity::class.java)) }),
       Triple("\u2726", "Customize", { customize() }),
       Triple("\u2699", "Settings", { showSettings() })
@@ -246,6 +251,14 @@ class MainActivity : Activity() {
         tab.url = url; tab.pending = false; tab.y = 0; saveTabs()
         if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
       }
+      override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
+        val u = Uri.parse(request.uri)
+        if (u.scheme !in listOf("tel", "mailto", "sms", "geo", "upi", "whatsapp", "tg")) return null
+        if (request.hasUserGesture && tab == cur) neon("Doosra app kholein?", request.uri.take(150), buttons = listOf("Nahi" to {}, "Kholo" to {
+          try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: Exception) { toast("Is link ka app nahi mila") }
+        }))
+        return GeckoResult.fromValue(AllowOrDeny.DENY)
+      }
       override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
         val u = android.text.TextUtils.htmlEncode(uri ?: "")
         val page = "<meta name=viewport content='width=device-width'><body style='background:#0B0A1C;color:#fff;font-family:sans-serif;padding:30px'><h2>Page nahi khula</h2><p>$u</p><p>Error code: ${error.code}</p>" +
@@ -285,7 +298,7 @@ class MainActivity : Activity() {
       override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) { tab.full = fullScreen; if (tab == cur) fullScreen(fullScreen) }
       override fun onCloseRequest(session: GeckoSession) { close(tab) }
       override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement) { longPress(tab, element) }
-      override fun onCrash(session: GeckoSession) { drop(tab); if (tab == cur) { cur = null; select(tab) } }
+      override fun onCrash(session: GeckoSession) { drop(tab); tab.url = homeUrl(tab.private); toast("Page crash hua, home khola"); if (tab == cur) { cur = null; select(tab) } }
       override fun onKill(session: GeckoSession) { onCrash(session) }
     }
     return s
@@ -320,6 +333,7 @@ class MainActivity : Activity() {
     cur = t
     val s = t.session ?: makeSession(t).also { t.session = it }
     if (!s.isOpen && !t.pending) { s.open(runtime); s.loadUri(t.url) }
+    if (t.private) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     view.setSession(s); s.setActive(true); applyKeyboard(); fullScreen(t.full)
     bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.count { it.private == cur?.private }.toString()
     // purane phone ke liye: sirf 3 tab memory mein
@@ -349,7 +363,36 @@ class MainActivity : Activity() {
     val lock = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Passwords", "Phone ka lock kholo")
     if (lock == null) toast("Pehle phone mein screen lock lagao") else startActivityForResult(lock, 7)
   }
-  override fun onActivityResult(code: Int, result: Int, data: Intent?) { if (code == 7 && result == RESULT_OK) extras.vault() }
+  private var upload: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
+  private fun finishUpload(data: Intent?) {
+    val (prompt, res) = upload ?: return
+    upload = null
+    val clip = data?.clipData
+    val uris = if (clip != null) List(clip.itemCount) { clip.getItemAt(it).uri } else listOfNotNull(data?.data)
+    // sirf picker se mili content files, app ki private file nahi
+    val safe = uris.filter { it.scheme == "content" }
+    res.complete(if (safe.isEmpty()) prompt.dismiss()
+      else if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) prompt.confirm(this, safe.toTypedArray()) else prompt.confirm(this, safe[0]))
+  }
+  override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+    if (code == 7 && result == RESULT_OK) extras.vault()
+    if (code == 8) finishUpload(if (result == RESULT_OK) data else null)
+  }
+
+  private fun findInPage() {
+    val input = EditText(this).apply {
+      hint = "Page mein dhundo"; setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+      background = neonBox("#14122A", 14); setPadding(dp(14), dp(12), dp(14), dp(12))
+    }
+    neon("Find in page", body = input, buttons = listOf("Band" to { cur?.session?.finder?.clear(); Unit }, "Dhundo" to { find(input.text.toString(), 0) }))
+  }
+  private fun find(text: String?, flags: Int) {
+    cur?.session?.finder?.find(text, flags)?.accept { r ->
+      if (r == null || !r.found) toast("Nahi mila") else neon("${r.current} / ${r.total}", buttons = listOf(
+        "Band" to { cur?.session?.finder?.clear(); Unit },
+        "Pichla" to { find(null, GeckoSession.FINDER_FIND_BACKWARDS) }, "Agla" to { find(null, 0) }))
+    }
+  }
 
   private fun fullScreen(on: Boolean) {
     val holder = view.parent as View
@@ -391,6 +434,15 @@ class MainActivity : Activity() {
       neon("Login chunein", items = request.options.map { o -> o.value.username to { picked = o } }, secure = true, onClose = {
         window.decorView.post { val p = picked; res.complete(if (p != null) request.confirm(p) else request.dismiss()) }
       })
+      return res
+    }
+    override fun onFilePrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.FilePrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+      val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+      finishUpload(null)
+      upload = prompt to res
+      val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE)
+      try { startActivityForResult(i, 8) } catch (e: Exception) { finishUpload(null) }
       return res
     }
     override fun onChoicePrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ChoicePrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
@@ -562,7 +614,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.12", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.13", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

@@ -19,6 +19,7 @@ class SandboxActivity : Activity() {
   private var js = false
   private var desk = false
   private var contextId = ""
+  private var canBack = false
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
@@ -41,7 +42,8 @@ class SandboxActivity : Activity() {
     }
     val row = LinearLayout(this).apply {
       listOf(
-        button("Paste") { bar.setText(getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text ?: "") },
+        button("Paste") { val t = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+          bar.setText(Regex("https?://\\S+").find(t)?.value ?: t.trim()) },
         button("JS: OFF") { js = !js; it.text = if (js) "JS: ON" else "JS: OFF"; fresh(); go() },
         button("Mobile") { desk = !desk; it.text = if (desk) "Desktop" else "Mobile"; fresh(); go() },
         button("Destroy") { finish() }
@@ -57,6 +59,7 @@ class SandboxActivity : Activity() {
 
   // purana session aur uska data mita kar naya
   private fun wipe() {
+    canBack = false
     view.releaseSession(); session?.close(); session = null
     if (contextId.isNotEmpty()) MainActivity.rt?.storageController?.clearDataForSessionContext(contextId)
   }
@@ -71,12 +74,23 @@ class SandboxActivity : Activity() {
       .viewportMode(if (desk) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build())
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       // sirf web link; intent, market, tel, file sab band
+      // asli address hamesha dikhe, taaki nakli site pakdi ja sake
+      override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
+        if (url != null && url != "about:blank") bar.setText(url)
+      }
+      override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
+      override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+        if (uri.startsWith("https://") || uri.startsWith("http://")) view.post { session.loadUri(uri) }
+        return null
+      }
       override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
         val ok = request.uri.startsWith("https://") || request.uri.startsWith("http://") || request.uri == "about:blank"
         return GeckoResult.fromValue(if (ok) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
       }
     }
     s.contentDelegate = object : GeckoSession.ContentDelegate {
+      override fun onCrash(session: GeckoSession) { view.post { fresh() } }
+      override fun onKill(session: GeckoSession) { view.post { fresh() } }
       override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
         response.body?.close()
         Toast.makeText(this@SandboxActivity, "Download block kiya: ${Uri.parse(response.uri).host}", Toast.LENGTH_LONG).show()
@@ -91,6 +105,9 @@ class SandboxActivity : Activity() {
     if (!u.contains("://")) u = "https://$u"
     if (u.startsWith("https://") || u.startsWith("http://")) session?.loadUri(u)
   }
+
+  @Deprecated("Deprecated in Java")
+  override fun onBackPressed() { if (canBack) session?.goBack() else finish() }
 
   override fun onDestroy() { if (session != null) wipe(); open = false; super.onDestroy() }
 }

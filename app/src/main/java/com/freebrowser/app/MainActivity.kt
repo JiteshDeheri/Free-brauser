@@ -89,6 +89,35 @@ class MainActivity : Activity() {
   }
   override fun onStop() { saveTabs(); super.onStop() }
 
+  private fun longPress(tab: Tab, element: GeckoSession.ContentDelegate.ContextElement) {
+    fun web(u: String?) = u?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val link = web(element.linkUri)
+    val media = web(element.srcUri)
+    val rows = mutableListOf<Pair<String, () -> Unit>>()
+    if (link != null) {
+      rows.add("Naye tab mein kholo" to { newTab(tab.private, link) })
+      rows.add("Private tab mein kholo" to { newTab(true, link) })
+      rows.add("Link copy karo" to { copy(link) })
+      rows.add("Link share karo" to { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), "Share")) })
+      rows.add("Link download karo" to { fetchFile(tab, link) })
+    }
+    if (media != null) {
+      rows.add("Image / video download karo" to { fetchFile(tab, media) })
+      rows.add("Image / video naye tab mein" to { newTab(tab.private, media) })
+    }
+    if (rows.isNotEmpty()) neon((link ?: media ?: "").take(80), items = rows)
+  }
+  private fun copy(text: String) {
+    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", text))
+  }
+  private fun fetchFile(tab: Tab, url: String) {
+    val request = WebRequest.Builder(url).referrer(tab.url).build()
+    val flags = if (tab.private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
+    GeckoWebExecutor(runtime).fetch(request, flags).accept(
+      { r -> if (r != null) extras.download(r, tab.private) },
+      { Toast.makeText(this, "Download nahi ho paya", Toast.LENGTH_SHORT).show() })
+  }
+
   private fun safe(u: Uri?) = u?.takeIf { it.scheme == "http" || it.scheme == "https" }?.toString()
   override fun onNewIntent(i: Intent) { super.onNewIntent(i); safe(i.data)?.let { newTab(false, it) } }
 
@@ -255,6 +284,7 @@ class MainActivity : Activity() {
       override fun onExternalResponse(session: GeckoSession, response: WebResponse) { extras.download(response, tab.private) }
       override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) { tab.full = fullScreen; if (tab == cur) fullScreen(fullScreen) }
       override fun onCloseRequest(session: GeckoSession) { close(tab) }
+      override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement) { longPress(tab, element) }
       override fun onCrash(session: GeckoSession) { drop(tab); if (tab == cur) { cur = null; select(tab) } }
       override fun onKill(session: GeckoSession) { onCrash(session) }
     }
@@ -532,7 +562,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.11", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.12", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

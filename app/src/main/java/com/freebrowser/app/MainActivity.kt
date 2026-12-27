@@ -12,7 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 import org.mozilla.geckoview.*
 
-class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null; var pending = false; var full = false; var y = 0 }
+class Tab(val private: Boolean, var url: String) { var session: GeckoSession? = null; var title = ""; var canBack = false; var playing = false; var media: MediaSession? = null; var pending = false; var full = false; var y = 0; var crashed = -100000L }
 
 class SafeView(c: android.content.Context) : GeckoView(c) {
   var incognito = false
@@ -40,6 +40,7 @@ class MainActivity : Activity() {
   private lateinit var progress: ProgressBar
   private lateinit var count: Button
   private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+  private var ublockOn: Boolean? = null
   private var ublock = "install ho raha hai / nahi hua"
   private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
   private val home = "resource://android/assets/home.html"
@@ -78,7 +79,7 @@ class MainActivity : Activity() {
     if (!restored) return
     val normal = tabs.filter { !it.private }
     val j = org.json.JSONArray(normal.map { org.json.JSONArray(listOf(if (it.url.startsWith(home)) "home" else it.url, it.title)) })
-    prefs.edit().putString("tabs", j.toString()).putInt("tabi", normal.indexOf(cur)).apply()
+    prefs.edit().putString("tabs", j.toString()).putInt("tabi", normal.indexOf(cur)).commit()
   }
   private fun restoreTabs() {
     val j = try { org.json.JSONArray(prefs.getString("tabs", "[]")) } catch (e: Exception) { org.json.JSONArray() }
@@ -122,6 +123,12 @@ class MainActivity : Activity() {
     GeckoWebExecutor(runtime).fetch(request, flags).accept(
       { r -> if (r != null) extras.download(r, tab.private) },
       { Toast.makeText(this, "Download nahi ho paya", Toast.LENGTH_SHORT).show() })
+  }
+
+  private fun revive(tab: Tab) {
+    drop(tab)
+    // background tab tab-khulne par hi load hoga
+    if (tab == cur) view.post { if (tab == cur && tab in tabs) { cur = null; select(tab) } }
   }
 
   private fun safe(u: Uri?) = u?.takeIf { it.scheme == "http" || it.scheme == "https" }?.toString()
@@ -226,6 +233,7 @@ class MainActivity : Activity() {
       sheet.addView(row)
     }
     d.setContentView(sheet)
+    if (cur?.private == true) d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     d.window?.apply {
       setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM)
     }
@@ -250,6 +258,7 @@ class MainActivity : Activity() {
     s.navigationDelegate = object : GeckoSession.NavigationDelegate {
       override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
         if (url == null || url.startsWith("data:")) return
+        if (url == "about:blank") return
         tab.url = url; tab.pending = false; tab.y = 0; saveTabs()
         if (tab == cur) bar.setText(if (url.startsWith(home)) "" else url)
       }
@@ -300,8 +309,19 @@ class MainActivity : Activity() {
       override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) { tab.full = fullScreen; if (tab == cur) fullScreen(fullScreen) }
       override fun onCloseRequest(session: GeckoSession) { close(tab) }
       override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement) { longPress(tab, element) }
-      override fun onCrash(session: GeckoSession) { drop(tab); tab.url = homeUrl(tab.private); toast("Page crash hua, home khola"); if (tab == cur) { cur = null; select(tab) } }
-      override fun onKill(session: GeckoSession) { onCrash(session) }
+      // Android ne memory ke liye band kiya: wahi page dobara, address mat khona
+      override fun onKill(session: GeckoSession) { revive(tab) }
+      override fun onCrash(session: GeckoSession) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val again = now - tab.crashed < 60000
+        tab.crashed = now
+        if (!again) revive(tab) else {
+          drop(tab)
+          if (tab == cur) neon("Page baar-baar crash ho raha hai", tab.url.take(120), buttons = listOf(
+            "Home" to { tab.url = homeUrl(tab.private); cur = null; select(tab) },
+            "Dobara" to { cur = null; select(tab) }))
+        }
+      }
     }
     return s
   }
@@ -340,7 +360,7 @@ class MainActivity : Activity() {
     bar.setText(if (t.url.startsWith(home)) "" else t.url); count.text = tabs.count { it.private == cur?.private }.toString()
     // purane phone ke liye: sirf 3 tab memory mein
     recent.remove(t); recent.add(t)
-    while (recent.size > 3) drop(recent.firstOrNull { !it.playing && it != t } ?: break)
+    while (recent.size > 2) drop(recent.firstOrNull { !it.playing && it != t } ?: break)
     saveTabs()
   }
 
@@ -488,7 +508,7 @@ class MainActivity : Activity() {
     return MutableList(j.length()) { j.getJSONArray(it).getString(0) to j.getJSONArray(it).getString(1) }
   }
   private fun homeUrl(private: Boolean): String {
-    val o = org.json.JSONObject().put("p", private).put("g", prefs.getString("globe", "#4a24e0")).put("a", prefs.getString("accent", "#2FD8FF"))
+    val o = org.json.JSONObject().put("u", ublockOn?.let { if (it) "ON" else "OFF" } ?: "...").put("p", private).put("g", prefs.getString("globe", "#4a24e0")).put("a", prefs.getString("accent", "#2FD8FF"))
       .put("s", org.json.JSONArray(shortcuts().map { org.json.JSONArray(listOf(it.first, it.second)) }))
     return home + "#" + Uri.encode(o.toString())
   }
@@ -591,6 +611,7 @@ class MainActivity : Activity() {
       }, -1, dp(48))
       d.setContentView(root)
     }
+    if (tabs.any { it.private }) d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     draw(); d.show()
   }
 
@@ -601,10 +622,11 @@ class MainActivity : Activity() {
       { ext ->
         if (ext != null) {
           ublock = if (ext.metaData.enabled) "ON, v${ext.metaData.version}" else "OFF"
+          ublockOn = ext.metaData.enabled; refreshHome()
           c.setAllowedInPrivateBrowsing(ext, true)
         }
       },
-      { ublock = "load nahi hua"; toast("uBlock load nahi hua") })
+      { ublock = "load nahi hua"; ublockOn = false; refreshHome(); toast("uBlock load nahi hua") })
   }
 
   private fun toggleUblock() {
@@ -615,7 +637,7 @@ class MainActivity : Activity() {
         val on = ext.metaData.enabled
         c.enableExtensionProcessSpawning()
         val result = if (on) c.disable(ext, WebExtensionController.EnableSource.APP) else c.enable(ext, WebExtensionController.EnableSource.APP)
-        result.accept({ ublock = if (on) "OFF" else "chalu"; toast(if (on) "uBlock OFF: ads dikh sakte hain" else "uBlock ON"); cur?.session?.reload() },
+        result.accept({ ublock = if (on) "OFF" else "ON"; ublockOn = !on; refreshHome(); toast(if (on) "uBlock OFF: ads dikh sakte hain" else "uBlock ON"); cur?.session?.reload() },
           { toast("uBlock badal nahi paya") })
       }
     }
@@ -623,7 +645,7 @@ class MainActivity : Activity() {
 
   private fun showAbout() {
     val safeOn = prefs.getBoolean("safe", false)
-    neon("SutraWeb 1.15", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
+    neon("SutraWeb 1.17", "Engine: GeckoView (Mozilla)\nuBlock Origin: $ublock\nSafe Browsing (Google): ${if (safeOn) "ON" else "OFF"}\n\nBadlav app restart ke baad lagega.",
       buttons = listOf((if (safeOn) "Safe Browsing OFF" else "Safe Browsing ON") to { prefs.edit().putBoolean("safe", !safeOn).apply() }, "Band" to {}))
   }
 

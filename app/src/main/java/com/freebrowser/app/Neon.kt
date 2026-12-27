@@ -49,7 +49,7 @@ fun Activity.neon(title: String, msg: String? = null, items: List<Pair<String, (
   d.setOnDismissListener { onClose() }
   d.window?.apply {
     setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM)
-    if (secure) addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    if (secure || (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0) addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   }
   d.show()
   d.window?.setLayout(-1, -2)

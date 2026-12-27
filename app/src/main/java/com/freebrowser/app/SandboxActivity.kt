@@ -25,6 +25,7 @@ class SandboxActivity : Activity() {
     super.onCreate(state)
     if (MainActivity.rt == null) { finish(); return }
     open = true
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     val dp = { n: Int -> (n * resources.displayMetrics.density).toInt() }
     view = GeckoView(this)
     view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS

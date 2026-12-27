@@ -42,10 +42,11 @@ form{border-color:#2fd8ff;box-shadow:0 0 18px #2fd8ff55}
 <a href="https://github.com"><b>GH</b>GitHub</a>
 <a href="https://chatgpt.com"><b>C</b>ChatGPT</a>
 </nav>
-<footer>🛡 Tracker blocking: ON</footer>
+<footer id="f">🛡 uBlock Origin: ...</footer>
 <script>
 let cfg={};try{cfg=JSON.parse(decodeURIComponent(location.hash.slice(1)))}catch(e){}
 onhashchange=()=>location.reload();
+const f=document.getElementById("f");f.textContent="🛡 uBlock Origin: "+(cfg.u||"...");f.style.color=cfg.u==="ON"?"#2ee88a":cfg.u==="OFF"?"#ff4d5e":"#ccc";
 if(cfg.p)document.documentElement.className="p";
 const hex=c=>/^#[0-9a-f]{6}$/i.test(c);
 if(hex(cfg.g))document.querySelectorAll('#e stop')[1].setAttribute('stop-color',cfg.g);
